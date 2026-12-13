@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Resources
+import android.graphics.Color
+import android.graphics.Paint
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -373,6 +375,11 @@ class MapFragment : Fragment(), LocationListener, PopupMenu.OnMenuItemClickListe
             setAlignRight(true)
             setAlignBottom(false)
             setScaleBarOffset(scaleBarMargin, scaleBarMargin)
+            setEnableAdjustLength(true)
+            setBackgroundPaint(Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(220, 255, 255, 255)
+                style = Paint.Style.FILL
+            })
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(requireView()) { _, insets ->
