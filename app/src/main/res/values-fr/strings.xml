@@ -51,7 +51,7 @@
 
     <string name="cache_settings">Paramètres du cache</string>
     <string name="import_offline_tiles_title">Importer des tuiles hors ligne</string>
-    <string name="import_offline_tiles_summary">Sélectionnez un fichier ZIP OpenTopoMap et importez ses tuiles dans le cache hors ligne</string>
+    <string name="import_offline_tiles_summary">Les paquets de tuiles OpenTopoMap hors ligne alimentent le cache OpenTopoMap existant. Suivez les instructions du catalogue pour importer chaque type de paquet.</string>
     <string name="import_started">Importation des tuiles commencée…</string>
     <string name="import_success">%1$d tuiles importées.</string>
     <string name="import_failed">L\'importation a échoué : %1$s</string>
@@ -192,13 +192,13 @@ Cette action est irréversible.</string>
     <string name="nearby_show_on_map">Afficher sur la carte</string>
 
     <string name="offline_map_catalogue">Télécharger des cartes hors ligne</string>
-    <string name="offline_map_catalogue_summary">Parcourez et téléchargez les paquets OpenTopoMap pour l’Europe, puis importez le fichier ZIP ci-dessous.</string>
+    <string name="offline_map_catalogue_summary">Suivez les instructions du catalogue pour importer chaque type de paquet. Paramètres → Importer des tuiles hors ligne.</string>
     <string name="request_offline_map">Demander une carte hors ligne</string>
     <string name="request_offline_map_summary">Demandez sur GitHub un paquet pour une région en Europe.</string>
     <string name="local_maps">Cartes locales</string>
     <string name="local_import">Importer une carte locale</string>
     <string name="local_back">Retour</string>
-    <string name="local_explanation">Gérez les ZIP de tuiles XYZ séparément du cache de fond. L’importation ne modifie pas la carte.</string>
+    <string name="local_explanation">Couches XYZ indépendantes : cartes historiques, images aériennes ou exports QGIS. L’import ne change pas la carte affichée. Les paquets de tuiles OpenTopoMap hors ligne alimentent le cache OpenTopoMap existant. Paramètres → Importer des tuiles hors ligne.</string>
     <string name="local_empty">Aucune carte locale installée.</string>
     <string name="local_details">%1$d tuiles · Niveaux de zoom : %2$s</string>
     <string name="local_remove">Supprimer</string>
@@ -216,4 +216,30 @@ Cette action est irréversible.</string>
     <string name="local_visible">Visible</string>
     <string name="local_opacity">Opacité : %1$d%%</string>
     <string name="local_unavailable">Cette carte locale est indisponible. Le fond de carte reste utilisable.</string>
+    <string name="local_archive_limit">L’archive dépasse la limite de %1$d octets.</string>
+    <string name="local_entry_limit">L’archive dépasse la limite de %1$d entrées.</string>
+    <string name="local_directory_limit">Le répertoire ZIP dépasse la limite de %1$d octets.</string>
+    <string name="local_inflated_limit">Les données décompressées dépassent la limite de %1$d octets.</string>
+    <string name="local_unsupported">Fonctions ZIP ou structure XYZ non prises en charge. Utilisez z/x/y.png, éventuellement dans un dossier commun.</string>
+    <string name="local_corrupt">ZIP endommagé ou tuiles PNG invalides. Téléchargez à nouveau le paquet et vérifiez ses exigences.</string>
+    <string name="local_space">Espace libre insuffisant. Libérez de l’espace et réessayez.</string>
+    <string name="local_cache_guidance">Si ce paquet est destiné au cache OpenTopoMap, utilisez %1$s → %2$s.</string>
+    <string name="tile_import_incompatible">Aucun chemin compatible avec le cache OpenTopoMap. Suivez les instructions du paquet. Couches indépendantes : %2$s. %1$d tuiles importées.</string>
+    <string name="tile_import_title">Import de la carte hors ligne…</string>
+    <string name="tile_import_preparing">Phase 1 sur 2 — Préparation de l’import et du cache</string>
+    <string name="tile_import_importing">Phase 2 sur 2 — Import des tuiles</string>
+    <string name="tile_import_finishing">Finalisation de l’import…</string>
+    <string name="tile_import_count">%1$d tuiles importées · %2$d / %3$d entrées traitées</string>
+    <string name="tile_import_count_simple">%1$d tuiles importées</string>
+    <string name="tile_import_must_finish">Veuillez attendre la fin de l’import.</string>
+    <string name="tile_import_completed">Import terminé</string>
+    <string name="tile_import_success">%1$d tuiles importées avec succès.</string>
+    <string name="tile_import_failed_title">Échec de l’import</string>
+    <string name="tile_import_error">Import incomplet. Vérifiez le ZIP et l’espace disponible. %1$d tuiles importées avant l’erreur.</string>
+    <string name="tile_import_storage_error">Espace insuffisant. %1$d tuiles importées avant l’erreur.</string>
+    <string name="tile_import_invalid_error">ZIP endommagé ou invalide. %1$d tuiles importées avant l’erreur.</string>
+    <string name="tile_import_cache_error">Cache indisponible ou impossible à configurer. %1$d tuiles importées avant l’erreur.</string>
+    <string name="tile_import_document_error">Impossible d’ouvrir ou de lire le ZIP. %1$d tuiles importées avant l’erreur.</string>
+    <string name="tile_import_partial">Import incomplet : %1$d tuiles importées et %2$d en échec. Vérifiez le ZIP et l’espace.</string>
+    <string name="tile_import_empty">Aucune tuile dans le ZIP. Vérifiez le fichier.</string>
 </resources>

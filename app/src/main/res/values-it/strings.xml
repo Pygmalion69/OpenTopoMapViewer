@@ -51,7 +51,7 @@
 
     <string name="cache_settings">Impostazione cache</string>
     <string name="import_offline_tiles_title">Importa tile offline</string>
-    <string name="import_offline_tiles_summary">Seleziona un file ZIP di OpenTopoMap e importa le sue tile nella cache offline</string>
+    <string name="import_offline_tiles_summary">I pacchetti di tessere OpenTopoMap offline alimentano la cache OpenTopoMap esistente. Segui le istruzioni del catalogo per importare ogni tipo di pacchetto.</string>
     <string name="import_started">Importazione tile iniziata…</string>
     <string name="import_success">Importate %1$d tile.</string>
     <string name="import_failed">Importazione fallita: %1$s</string>
@@ -192,13 +192,13 @@ L\'azione è irreversibile.</string>
     <string name="nearby_show_on_map">Mostra sulla mappa</string>
 
     <string name="offline_map_catalogue">Scarica mappe offline</string>
-    <string name="offline_map_catalogue_summary">Sfoglia e scarica i pacchetti OpenTopoMap per l’Europa, poi importa il file ZIP qui sotto.</string>
+    <string name="offline_map_catalogue_summary">Segui le istruzioni del catalogo per importare ogni tipo di pacchetto. Impostazioni → Importa tile offline.</string>
     <string name="request_offline_map">Richiedi una mappa offline</string>
     <string name="request_offline_map_summary">Richiedi su GitHub un pacchetto per una regione in Europa.</string>
     <string name="local_maps">Mappe locali</string>
     <string name="local_import">Importa mappa locale</string>
     <string name="local_back">Indietro</string>
-    <string name="local_explanation">Gestisci gli ZIP di tessere XYZ separatamente dalla cache di sfondo. L’importazione non cambia la mappa.</string>
+    <string name="local_explanation">Livelli XYZ indipendenti: mappe storiche, immagini aeree o esportazioni QGIS. L’importazione non cambia la mappa visualizzata. I pacchetti di tessere OpenTopoMap offline alimentano la cache OpenTopoMap esistente. Impostazioni → Importa tile offline.</string>
     <string name="local_empty">Nessuna mappa locale installata.</string>
     <string name="local_details">%1$d tessere · Livelli di zoom: %2$s</string>
     <string name="local_remove">Rimuovi</string>
@@ -216,4 +216,30 @@ L\'azione è irreversibile.</string>
     <string name="local_visible">Visibile</string>
     <string name="local_opacity">Opacità: %1$d%%</string>
     <string name="local_unavailable">Questa mappa locale non è disponibile. La mappa di sfondo rimane utilizzabile.</string>
+    <string name="local_archive_limit">L’archivio supera il limite di %1$d byte.</string>
+    <string name="local_entry_limit">L’archivio supera il limite di %1$d voci.</string>
+    <string name="local_directory_limit">La directory ZIP supera il limite di %1$d byte.</string>
+    <string name="local_inflated_limit">I dati decompressi superano il limite di %1$d byte.</string>
+    <string name="local_unsupported">Funzioni ZIP o struttura XYZ non supportate. Usa z/x/y.png, eventualmente in una cartella comune.</string>
+    <string name="local_corrupt">ZIP danneggiato o tessere PNG non valide. Scarica nuovamente il pacchetto e verifica i requisiti.</string>
+    <string name="local_space">Spazio libero insufficiente. Libera spazio e riprova.</string>
+    <string name="local_cache_guidance">Se è un pacchetto per la cache OpenTopoMap, usa %1$s → %2$s.</string>
+    <string name="tile_import_incompatible">Nessun percorso compatibile con la cache OpenTopoMap. Segui le istruzioni del pacchetto. Livelli indipendenti: %2$s. %1$d tessere importate.</string>
+    <string name="tile_import_title">Importazione della mappa offline…</string>
+    <string name="tile_import_preparing">Fase 1 di 2 — Preparazione dell’importazione e della cache</string>
+    <string name="tile_import_importing">Fase 2 di 2 — Importazione delle tessere</string>
+    <string name="tile_import_finishing">Completamento dell’importazione…</string>
+    <string name="tile_import_count">%1$d tessere importate · %2$d / %3$d voci elaborate</string>
+    <string name="tile_import_count_simple">%1$d tessere importate</string>
+    <string name="tile_import_must_finish">Attendi il completamento dell’importazione.</string>
+    <string name="tile_import_completed">Importazione completata</string>
+    <string name="tile_import_success">%1$d tessere importate correttamente.</string>
+    <string name="tile_import_failed_title">Importazione non riuscita</string>
+    <string name="tile_import_error">Importazione incompleta. Controlla ZIP e spazio disponibile. %1$d tessere importate prima dell’errore.</string>
+    <string name="tile_import_storage_error">Spazio insufficiente. %1$d tessere importate prima dell’errore.</string>
+    <string name="tile_import_invalid_error">ZIP danneggiato o non valido. %1$d tessere importate prima dell’errore.</string>
+    <string name="tile_import_cache_error">Cache non disponibile o non configurabile. %1$d tessere importate prima dell’errore.</string>
+    <string name="tile_import_document_error">Impossibile aprire o leggere il ZIP. %1$d tessere importate prima dell’errore.</string>
+    <string name="tile_import_partial">Importazione incompleta: %1$d tessere importate e %2$d non riuscite. Controlla ZIP e spazio.</string>
+    <string name="tile_import_empty">Nessuna tessera nel ZIP. Controlla il file.</string>
 </resources>

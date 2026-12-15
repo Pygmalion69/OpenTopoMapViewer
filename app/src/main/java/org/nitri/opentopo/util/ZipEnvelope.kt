@@ -111,7 +111,8 @@ internal object ZipEnvelope {
                 }
             }
             val length = input.length()
-            require(length in 22..limits.archiveBytes) { "Archive byte limit exceeded" }
+            require(length >= 22) { "Truncated ZIP envelope" }
+            importRequire(length <= limits.archiveBytes, LocalRejection.ARCHIVE_SIZE, limits.archiveBytes) { "Archive byte limit exceeded" }
             var eocd = length - 22
             val earliest = maxOf(0, eocd - 65535)
             var found = false
@@ -126,7 +127,7 @@ internal object ZipEnvelope {
             }
             require(found) { "Missing ZIP directory" }
             input.seek(eocd + 4)
-            require(u16() == 0 && u16() == 0) { "Split ZIP unsupported" }
+            importRequire(u16() == 0 && u16() == 0, LocalRejection.UNSUPPORTED) { "Split ZIP unsupported" }
             val diskCount = u16().toLong()
             val ordinaryCount = u16().toLong()
             val ordinarySize = u32()
@@ -141,9 +142,9 @@ internal object ZipEnvelope {
                 u32() == 0x07064b50L
             } else false
             if (hasLocator) {
-                require(u32() == 0L) { "Split ZIP64 unsupported" }
+                importRequire(u32() == 0L, LocalRejection.UNSUPPORTED) { "Split ZIP64 unsupported" }
                 val record = u64()
-                require(u32() == 1L) { "Split ZIP64 unsupported" }
+                importRequire(u32() == 1L, LocalRejection.UNSUPPORTED) { "Split ZIP64 unsupported" }
                 range(record, 56, locator)
                 input.seek(record)
                 require(u32() == 0x06064b50L) { "Missing ZIP64 directory" }
@@ -152,12 +153,12 @@ internal object ZipEnvelope {
                 // Extensible data is skipped, never allocated.
                 u16()
                 u16() // required version; supported features are checked explicitly
-                require(u32() == 0L && u32() == 0L) { "Split ZIP64 unsupported" }
+                importRequire(u32() == 0L && u32() == 0L, LocalRejection.UNSUPPORTED) { "Split ZIP64 unsupported" }
                 val countOnDisk = u64()
                 count = u64()
                 size = u64()
                 offset = u64()
-                require(countOnDisk == count) { "Split ZIP64 unsupported" }
+                importRequire(countOnDisk == count, LocalRejection.UNSUPPORTED) { "Split ZIP64 unsupported" }
                 fun consistent(ordinary: Long, actual: Long, sentinel: Long) =
                     ordinary == sentinel || ordinary == actual
                 require(consistent(diskCount, count, U16) &&
@@ -170,8 +171,9 @@ internal object ZipEnvelope {
                     "Missing ZIP64 locator"
                 }
             }
-            require(count in 1..limits.entries.toLong()) { "Entry limit exceeded" }
-            require(size <= limits.directoryBytes) { "Central directory byte limit exceeded" }
+            require(count >= 1) { "Invalid ZIP entry count" }
+            importRequire(count <= limits.entries.toLong(), LocalRejection.ENTRIES, limits.entries.toLong()) { "Entry limit exceeded" }
+            importRequire(size <= limits.directoryBytes, LocalRejection.DIRECTORY_SIZE, limits.directoryBytes) { "Central directory byte limit exceeded" }
             range(offset, size, directoryEnd)
             require(size == directoryEnd - offset) { "Invalid ZIP directory" }
             require(count <= size / 46) { "Invalid ZIP entry count" }
@@ -220,7 +222,7 @@ internal object ZipEnvelope {
                     input.seek(next)
                 }
                 require(!needed || seen64) { "Missing ZIP64 extra field" }
-                require(disk == 0L) { "Split ZIP entry unsupported" }
+                importRequire(disk == 0L, LocalRejection.UNSUPPORTED) { "Split ZIP entry unsupported" }
                 return longArrayOf(inflated, compressed, local, if (size64) 1L else 0L)
             }
 
@@ -268,9 +270,9 @@ internal object ZipEnvelope {
                 u16() // creator version
                 u16() // required version
                 val flags = u16()
-                require(flags.and(0x2041) == 0) { "Encrypted ZIP unsupported" }
+                importRequire(flags.and(0x2041) == 0, LocalRejection.UNSUPPORTED) { "Encrypted ZIP unsupported" }
                 val method = u16()
-                require(method == 0 || method == 8) { "Unsupported compression" }
+                importRequire(method == 0 || method == 8, LocalRejection.UNSUPPORTED) { "Unsupported compression" }
                 u32() // time/date
                 val crc = u32()
                 val rawCompressed = u32()

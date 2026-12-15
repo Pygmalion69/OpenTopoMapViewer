@@ -62,7 +62,7 @@
 
     <string name="cache_settings">Cache settings</string>
     <string name="import_offline_tiles_title">Import offline tiles</string>
-    <string name="import_offline_tiles_summary">Select an OpenTopoMap ZIP file and import its tiles into the offline cache</string>
+    <string name="import_offline_tiles_summary">OpenTopoMap offline tile packages populate the existing OpenTopoMap cache. Follow the catalogue import instructions for each package type.</string>
     <string name="import_started">Tile import started…</string>
     <string name="import_success">Imported %1$d tiles.</string>
     <string name="import_failed">Import failed: %1$s</string>
@@ -205,13 +205,13 @@ This cannot be undone.</string>
     <string name="nearby_show_on_map">Show on map</string>
 
     <string name="offline_map_catalogue">Download offline maps</string>
-    <string name="offline_map_catalogue_summary">Browse and download OpenTopoMap packages for Europe, then import the ZIP file below.</string>
+    <string name="offline_map_catalogue_summary">Follow the catalogue import instructions for each package type. Settings → Import offline tiles.</string>
     <string name="request_offline_map">Request an offline map</string>
     <string name="request_offline_map_summary">Request a package for a region in Europe on GitHub.</string>
     <string name="local_maps">Local maps</string>
     <string name="local_import">Import local map</string>
     <string name="local_back">Back</string>
-    <string name="local_explanation">Manage XYZ tile ZIPs separately from the background cache. Importing does not change the map.</string>
+    <string name="local_explanation">Independent XYZ map layers: historical maps, aerial imagery or QGIS exports. Importing does not change the displayed map. OpenTopoMap offline tile packages populate the existing OpenTopoMap cache. Settings → Import offline tiles.</string>
     <string name="local_empty">No local maps installed.</string>
     <string name="local_details">%1$d tiles · Zooms: %2$s</string>
     <string name="local_remove">Remove</string>
@@ -246,4 +246,13 @@ This cannot be undone.</string>
     <string name="tile_import_document_error">The ZIP could not be opened or read. Check that the file is accessible. %1$d tiles were imported before the error.</string>
     <string name="tile_import_partial">The import was incomplete: %1$d tiles were imported and %2$d could not be imported. Check the ZIP and available storage.</string>
     <string name="tile_import_empty">No tiles were found in the ZIP. Check the file and try again.</string>
+    <string name="local_archive_limit">Archive exceeds the limit of %1$d bytes.</string>
+    <string name="local_entry_limit">Archive exceeds the limit of %1$d entries.</string>
+    <string name="local_directory_limit">ZIP directory exceeds the limit of %1$d bytes.</string>
+    <string name="local_inflated_limit">Inflated data exceeds the limit of %1$d bytes.</string>
+    <string name="local_unsupported">Unsupported ZIP features or XYZ tile layout. Use z/x/y.png, optionally under one common directory.</string>
+    <string name="local_corrupt">Damaged ZIP or invalid PNG tiles. Download the package again and check its requirements.</string>
+    <string name="local_space">Not enough free storage. Free space and retry.</string>
+    <string name="local_cache_guidance">If this is an OpenTopoMap cache package, use %1$s → %2$s instead.</string>
+    <string name="tile_import_incompatible">No compatible OpenTopoMap cache tile paths. Follow the package instructions. Independent map layers: %2$s. %1$d tiles imported.</string>
 </resources>

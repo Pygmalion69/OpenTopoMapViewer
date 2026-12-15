@@ -17,7 +17,7 @@ internal fun copyLocalArchive(
         val length = if (remaining >= buffer.size) buffer.size else (remaining + 1).toInt()
         val count = input.read(buffer, 0, length)
         if (count < 0) break
-        require(count.toLong() <= remaining) { "Archive byte limit exceeded" }
+        importRequire(count.toLong() <= remaining, LocalRejection.ARCHIVE_SIZE, limit) { "Archive byte limit exceeded" }
         output.write(buffer, 0, count)
         bytes += count
         progress(bytes)
@@ -33,7 +33,7 @@ internal class InflatedBudget(private val limit: Long) {
     init { require(limit >= 0) }
     fun remaining(entryLimit: Int): Int = minOf(entryLimit.toLong(), limit - used).toInt()
     fun add(bytes: Int) {
-        require(bytes >= 0 && bytes.toLong() <= limit - used) { "Total inflated byte limit exceeded" }
+        importRequire(bytes >= 0 && bytes.toLong() <= limit - used, LocalRejection.INFLATED_SIZE, limit) { "Total inflated byte limit exceeded" }
         used += bytes
     }
 }

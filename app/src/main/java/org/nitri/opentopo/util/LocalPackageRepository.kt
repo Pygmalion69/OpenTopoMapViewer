@@ -107,7 +107,7 @@ internal class LocalPackageRepository(
         progress: (validating: Boolean, completed: Long, total: Long) -> Unit = { _, _, _ -> }
     ): LocalPackage = locked {
         val documentBytes = knownSize?.takeIf { it >= 0 }
-        require(documentBytes == null || documentBytes <= archiveLimit) { "Archive byte limit exceeded" }
+        importRequire(documentBytes == null || documentBytes <= archiveLimit, LocalRejection.ARCHIVE_SIZE, archiveLimit) { "Archive byte limit exceeded" }
         recover()
         if (documentBytes != null) {
             // The archive is staged once, then renamed on this same filesystem.
@@ -115,7 +115,7 @@ internal class LocalPackageRepository(
             val available = availableBytes(staging)
             if (available != null && (documentBytes > available ||
                     storageReserve > available - documentBytes)) {
-                throw java.io.IOException("Not enough storage for local map staging")
+                throw LocalStorageFull()
             }
         }
         var lastPhase: Boolean? = null
@@ -150,6 +150,10 @@ internal class LocalPackageRepository(
                 validate(archive, id, displayName) { phase, done, total -> report(phase, done, total, done == total) }
             }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: java.io.IOException) {
+                if (e is java.util.zip.ZipException || e is java.io.EOFException) throw InvalidLocalPackage(e)
+                throw e
+            }
             catch (e: Exception) { throw InvalidLocalPackage(e) }
             FileOutputStream(File(directory, "metadata.properties")).use { output ->
                 properties(metadata).store(output, "OpenTopo local XYZ package v1")
@@ -183,11 +187,15 @@ internal class LocalPackageRepository(
                 // The completed index pass already rejected every PNG-looking non-tile path.
                 val tile = !entry.isDirectory && entry.name.endsWith(".png")
                 val limit = if (tile) LocalPackageLimits.TILE_BYTES else LocalPackageLimits.METADATA_BYTES
-                require(entry.size in 0..limit.toLong()) { "Declared entry size exceeds limit" }
+                require(entry.size >= 0) { "Unknown entry size" }
+                importRequire(entry.size <= limit, LocalRejection.INFLATED_SIZE, limit.toLong()) { "Declared entry size exceeds limit" }
                 val context = currentCoroutineContext()
                 val remaining = budget.remaining(limit)
+                importRequire(entry.size <= remaining, LocalRejection.INFLATED_SIZE, totalLimit) { "Total inflated byte limit exceeded" }
                 val bytes = zip.getInputStream(entry).use {
-                    it.readNBytesCompat(remaining) { context.ensureActive() }
+                    try { it.readNBytesCompat(remaining) { context.ensureActive() } }
+                    catch (e: LocalImportFailure) { throw LocalImportFailure(LocalRejection.INFLATED_SIZE,
+                        if (remaining < limit) totalLimit else limit.toLong()) }
                 }
                 budget.add(bytes.size)
                 require(bytes.size.toLong() == entry.size) { "Truncated ZIP entry" }

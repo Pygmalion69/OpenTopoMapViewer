@@ -523,6 +523,7 @@ internal class TileImportViewModel(application: Application) : AndroidViewModel(
                 Log.d("TileImport", "Imported ${result.imported}, skipped ${result.skipped}; samples: ${result.skippedSamples}")
                 mutableState.value = when {
                     result.error != null -> TileImportState.Failure(when (result.failure) {
+                        TileImportFailure.INCOMPATIBLE -> R.string.tile_import_incompatible
                         TileImportFailure.STORAGE -> R.string.tile_import_storage_error
                         TileImportFailure.INVALID_ZIP -> R.string.tile_import_invalid_error
                         TileImportFailure.CACHE -> R.string.tile_import_cache_error
@@ -581,7 +582,13 @@ private fun TileImportDialog(model: TileImportViewModel) {
         is TileImportState.Failure -> ComposeAlertDialog(
             onDismissRequest = model::dismiss,
             title = { Text(stringResource(R.string.tile_import_failed_title)) },
-            text = { Text(stringResource(current.message, current.imported, current.skipped)) },
+            text = {
+                if (current.message == R.string.tile_import_incompatible)
+                    Text(stringResource(current.message, current.imported,
+                        stringResource(R.string.settings) + " → " +
+                        stringResource(R.string.local_maps) + " → " + stringResource(R.string.local_import)))
+                else Text(stringResource(current.message, current.imported, current.skipped))
+            },
             confirmButton = { TextButton(onClick = model::dismiss) { Text(stringResource(android.R.string.ok)) } }
         )
     }

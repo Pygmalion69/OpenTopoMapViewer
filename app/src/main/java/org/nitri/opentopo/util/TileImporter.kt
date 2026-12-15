@@ -20,6 +20,38 @@ import java.io.File
 import java.io.FilterInputStream
 import java.util.zip.ZipInputStream
 
+internal fun cacheTileCoordinates(path: String): XyzTile? {
+    if (!path.lowercase().endsWith(".png")) return null
+    val clean = if (path.startsWith("OpenTopoMap/", ignoreCase = true)) path.substring(12) else path
+    val parts = clean.split("/")
+    if (parts.size != 3) return null
+    return try { XyzTile(parts[0].toInt(), parts[1].toInt(), parts[2].substringBefore(".png").toInt()) }
+    catch (_: NumberFormatException) { null }
+}
+
+private fun cacheDocument(context: Context, uri: Uri): java.io.InputStream {
+    val raw = try { context.contentResolver.openInputStream(uri)
+        ?: throw IOException("No document stream") }
+    catch (e: Exception) { throw ImportException(TileImportFailure.DOCUMENT, "Cannot open document", e) }
+    val input = java.io.PushbackInputStream(object : FilterInputStream(raw) {
+        override fun read(): Int = try { super.read() } catch (e: IOException) {
+            throw ImportException(TileImportFailure.DOCUMENT, "Cannot read document", e) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = try { super.read(b,off,len) }
+            catch (e: IOException) { throw ImportException(TileImportFailure.DOCUMENT, "Cannot read document", e) }
+    },4)
+    try {
+        val signature = ByteArray(4)
+        var at = 0
+        while (at < 4) { val n = input.read(signature,at,4-at); if (n < 0) break; at += n }
+        if (at != 4 || signature[0] != 80.toByte() || signature[1] != 75.toByte() ||
+            !(signature[2] == 3.toByte() && signature[3] == 4.toByte() ||
+              signature[2] == 5.toByte() && signature[3] == 6.toByte()))
+            throw ImportException(TileImportFailure.INVALID_ZIP, "Invalid ZIP signature")
+        input.unread(signature)
+        return input
+    } catch (e: Exception) { input.close(); throw e }
+}
+
 private const val TAG = "TileImporter"
 
 data class ImportResult(
@@ -31,7 +63,7 @@ data class ImportResult(
     val failure: TileImportFailure? = null
 )
 
-enum class TileImportFailure { STORAGE, INVALID_ZIP, CACHE, DOCUMENT, UNKNOWN }
+enum class TileImportFailure { INCOMPATIBLE, STORAGE, INVALID_ZIP, CACHE, DOCUMENT, UNKNOWN }
 
 private class ImportException(val failure: TileImportFailure, message: String, cause: Throwable? = null) : IOException(message, cause)
 
@@ -77,7 +109,8 @@ private fun prepareCacheForImport(context: Context, uri: Uri, writer: MapCache.G
     var compressedBytes = 0L
     var tileBytes = 0L
     var tileCount = 0L
-    val input = context.contentResolver.openInputStream(uri) ?: throw ImportException(TileImportFailure.DOCUMENT, "Unable to open ZIP file")
+    var compatible = false
+    val input = cacheDocument(context, uri)
     val counted = object : FilterInputStream(input) {
         override fun read(): Int = super.read().also { if (it >= 0) compressedBytes++ }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
@@ -87,6 +120,7 @@ private fun prepareCacheForImport(context: Context, uri: Uri, writer: MapCache.G
         val buffer = ByteArray(32 * 1024)
         while (true) {
             val entry = zip.nextEntry ?: break
+            if (!entry.isDirectory && cacheTileCoordinates(entry.name) != null) compatible = true
             val tile = !entry.isDirectory && entry.name.lowercase().endsWith(".png")
             if (tile) tileCount = Math.addExact(tileCount, 1)
             while (true) {
@@ -98,6 +132,7 @@ private fun prepareCacheForImport(context: Context, uri: Uri, writer: MapCache.G
         }
     }
 
+    if (!compatible) throw ImportException(TileImportFailure.INCOMPATIBLE, "No compatible tile paths")
     val configuration = Configuration.getInstance()
     val database = writer.activeDatabase() ?: throw ImportException(TileImportFailure.CACHE, "Tile cache is unavailable")
     val dbFile = File(database.path)
@@ -165,29 +200,17 @@ private fun importZipLocked(context: Context, uri: Uri, onProgress: (TileImportP
         var processed = 0L
         report(TileImportProgress(TileImportPhase.IMPORTING, total = total))
 
-        val stream = context.contentResolver.openInputStream(uri)
-            ?: throw ImportException(TileImportFailure.DOCUMENT, "Unable to open ZIP file")
+        val stream = cacheDocument(context, uri)
         stream.use { inputStream ->
             ZipInputStream(inputStream).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory && entry.name.lowercase().endsWith(".png")) {
                         val path = entry.name
-                        // Layout A: OpenTopoMap/{z}/{x}/{y}.png
-                        // Layout B: {z}/{x}/{y}.png
-                        
-                        var cleanPath = path
-                        if (path.startsWith("OpenTopoMap/", ignoreCase = true)) {
-                            cleanPath = path.substring("OpenTopoMap/".length)
-                        }
-                        
-                        val parts = cleanPath.split("/")
-                        if (parts.size == 3) {
+                        val coordinate = cacheTileCoordinates(path)
+                        if (coordinate != null) {
                             try {
-                                val z = parts[0].toInt()
-                                val x = parts[1].toInt()
-                                val y = parts[2].substringBefore(".png").toInt()
-                                
+                                val (z, x, y) = coordinate
                                 val index = MapTileIndex.getTileIndex(z, x, y)
                                 
                                 val bytes = zis.readBytes()
@@ -240,7 +263,7 @@ private fun importZipLocked(context: Context, uri: Uri, onProgress: (TileImportP
             is ImportException -> e.failure
             is SQLiteFullException -> TileImportFailure.STORAGE
             is SQLiteException -> TileImportFailure.CACHE
-            is ZipException -> TileImportFailure.INVALID_ZIP
+            is ZipException, is java.io.EOFException -> TileImportFailure.INVALID_ZIP
             is SecurityException, is IOException -> TileImportFailure.DOCUMENT
             else -> TileImportFailure.UNKNOWN
         }

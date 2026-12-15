@@ -19,9 +19,10 @@ class LocalMapTranslationsTest {
             }
         }
         val base = strings(File(res, "values")).filterKeys {
-            it.startsWith("local_") || it == "clear_map_cache_message"
+            it.startsWith("local_") || it.startsWith("tile_import_") || it == "clear_map_cache_message" ||
+                it == "import_offline_tiles_summary" || it == "offline_map_catalogue_summary"
         }
-        assertEquals(22, base.size)
+        assertTrue(base.keys.containsAll(listOf("local_archive_limit", "local_cache_guidance", "tile_import_incompatible")))
         val arguments = Regex("%[0-9]+\\$[ds]")
         res.listFiles()!!.filter { it.name.startsWith("values") && File(it, "strings.xml").exists() }
             .forEach { directory ->

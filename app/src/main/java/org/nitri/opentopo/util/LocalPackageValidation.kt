@@ -22,7 +22,7 @@ internal fun InputStream.readNBytesCompat(limit: Int, checkActive: () -> Unit = 
         checkActive()
         val count = read(buffer, 0, minOf(buffer.size, limit - result.size() + 1))
         if (count < 0) break
-        require(result.size().toLong() + count <= limit) { "Entry byte limit exceeded" }
+        importRequire(result.size().toLong() + count <= limit, LocalRejection.INFLATED_SIZE, limit.toLong()) { "Entry byte limit exceeded" }
         result.write(buffer, 0, count)
     }
     return result.toByteArray()

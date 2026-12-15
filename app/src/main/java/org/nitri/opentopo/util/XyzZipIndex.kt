@@ -127,16 +127,16 @@ internal class XyzZipIndex private constructor(
                 val match = tilePath.matchEntire(name)
                 if (match == null) {
                     // PNG-looking or numeric tile paths must never be silently skipped.
-                    require(!name.endsWith(".png", true) &&
-                        name.split('/').none { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }) { "Invalid tile path" }
+                    importRequire(!name.endsWith(".png", true) &&
+                        name.split('/').none { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }, LocalRejection.UNSUPPORTED) { "Invalid tile path" }
                     if (name == "attribution.txt") attribution = entry
                     return@forEach
                 }
                 val prefix = match.groupValues[1]
-                require(root == null || root == prefix) { "Mixed tile roots" }
+                importRequire(root == null || root == prefix, LocalRejection.UNSUPPORTED) { "Mixed tile roots" }
                 root = prefix
                 val z = match.groupValues[2].toIntOrNull() ?: error("Invalid zoom")
-                require(z in 0..29) { "Unsupported zoom" }
+                importRequire(z in 0..29, LocalRejection.UNSUPPORTED) { "Unsupported zoom" }
                 val x = match.groupValues[3].toIntOrNull() ?: error("Invalid x")
                 val y = match.groupValues[4].toIntOrNull() ?: error("Invalid y")
                 require(x.toLong() in 0 until (1L shl z) && y.toLong() in 0 until (1L shl z)) {
@@ -154,7 +154,7 @@ internal class XyzZipIndex private constructor(
                 north = maxOf(north, atan(sinh(PI * (1.0 - 2.0 * y / n))) * 180.0 / PI)
                 south = minOf(south, atan(sinh(PI * (1.0 - 2.0 * (y.toLong() + 1) / n))) * 180.0 / PI)
             }
-            require(tileCount > 0) { "No XYZ tiles" }
+            importRequire(tileCount > 0, LocalRejection.UNSUPPORTED) { "No XYZ tiles" }
             checkActive()
             if (retainEntries) sort(keys, entryNames, tileCount, checkActive)
             return XyzZipIndex(keys, entryNames, if (retainEntries) tileCount else 0, attribution,

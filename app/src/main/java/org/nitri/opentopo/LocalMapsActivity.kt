@@ -55,7 +55,8 @@ internal data class LocalMapsState(
     val validating: Boolean = false,
     val completed: Long = 0,
     val total: Long = 0,
-    val message: Int? = null
+    val message: Int? = null,
+    val rejection: LocalImportMessage? = null
 )
 
 internal class DocumentUnavailable(cause: Exception) : IOException(cause)
@@ -88,7 +89,7 @@ internal class LocalMapsViewModel(application: Application) : AndroidViewModel(a
 
     fun import(uri: Uri) {
         if (mutableState.value.busy) return
-        mutableState.update { it.copy(busy = true, importing = true, completed = 0, total = 0, validating = false, message = null) }
+        mutableState.update { it.copy(busy = true, importing = true, completed = 0, total = 0, validating = false, message = null, rejection = null) }
         job = viewModelScope.launch {
             val resolver = getApplication<Application>().contentResolver
             try {
@@ -115,9 +116,14 @@ internal class LocalMapsViewModel(application: Application) : AndroidViewModel(a
                             object : java.io.FilterInputStream(input) {
                                 override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
                                     try { super.read(buffer, offset, length) }
-                                    catch (e: IOException) { throw DocumentUnavailable(e) }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { throw DocumentUnavailable(e) }
+                                override fun close() = try { super.close() }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { throw DocumentUnavailable(e) }
                             }
-                        } catch (e: Exception) { throw DocumentUnavailable(e) }
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { throw DocumentUnavailable(e) }
                     }, knownSize = size) { validating, completed, total ->
                         mutableState.update { it.copy(validating = validating, completed = completed, total = total) }
                     }
@@ -128,12 +134,7 @@ internal class LocalMapsViewModel(application: Application) : AndroidViewModel(a
                 throw e
             } catch (e: Exception) {
                 Log.e("LocalMaps", "Import failed", e)
-                val message = when (e) {
-                    is DocumentUnavailable -> R.string.local_open_error
-                    is org.nitri.opentopo.util.InvalidLocalPackage -> R.string.local_invalid_error
-                    else -> R.string.local_storage_error
-                }
-                mutableState.update { it.copy(message = message) }
+                mutableState.update { it.copy(message = null, rejection = localImportMessage(e)) }
             } finally {
                 // Cancellation may race the atomic publication point. Always reload the
                 // committed catalog before enabling another submission.
@@ -151,7 +152,7 @@ internal class LocalMapsViewModel(application: Application) : AndroidViewModel(a
 
     fun remove(id: String) {
         if (mutableState.value.busy) return
-        mutableState.update { it.copy(busy = true, message = null) }
+        mutableState.update { it.copy(busy = true, message = null, rejection = null) }
         job = viewModelScope.launch {
             try {
                 repository.remove(id)
@@ -188,6 +189,11 @@ private fun LocalMapsScreen(model: LocalMapsViewModel, onBack: () -> Unit, onSho
                 picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
             }) { Text(stringResource(R.string.local_import)) }
             Text(stringResource(R.string.local_explanation))
+            state.rejection?.let { rejection ->
+                Text(stringResource(rejection.resource, rejection.limit))
+                if (rejection.guide) Text(stringResource(R.string.local_cache_guidance,
+                    stringResource(R.string.settings), stringResource(R.string.import_offline_tiles_title)))
+            }
             state.message?.let { Text(stringResource(it), modifier = Modifier.padding(vertical = 8.dp)) }
             if (state.busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())

@@ -599,6 +599,69 @@ corpus did not fit the Pixel 3a's test storage, so this run uses the matching
 250,000-entry reduced corpus. No cache importer, UI, resource limit, persistent
 index or validation-cache changes were made. Step 2b remains uncommitted.
 
+## Step 3 — import guidance and typed failures (2026-12-15)
+
+Local import uses LocalImportFailure/LocalRejection at resource and unsupported
+feature/layout checks. LocalImportMessages maps these types, InvalidLocalPackage,
+DocumentUnavailable, LocalStorageFull and filesystem errno causes to resources.
+No exception message is parsed. Limit messages receive the actual Long limit
+from the failing check, including injected limits; byte units are explicit.
+ZIP/PNG corruption is separate from document access and storage failures.
+ENOSPC has a specific free-space message; other filesystem failures retain the
+storage message. Cancellation continues to propagate, with staging cleanup and
+atomic publication unchanged. All structural ZIP checks remain in place; only
+their rejection reporting changes.
+
+Archive/entry/directory/inflated limits and unsupported layouts/features append
+conditional guidance using the localized Settings → Import offline tiles labels.
+They do not identify a package as a cache package. Rootless z/x/y.png and
+OpenTopoMap/z/x/y.png can satisfy both importers. Local XYZ also permits a single
+arbitrary/Unicode root and padded numbers, with strict coordinate and PNG rules.
+Cache path parsing keeps its existing case-insensitive OpenTopoMap prefix,
+integer parsing and case-sensitive numeric .png suffix behavior; it does not
+adopt local XYZ coordinate/PNG restrictions. Filename, root, size and zoom never
+determine package identity. Catalogue instructions remain authoritative about
+the intended workflow.
+
+TileImporter preparation reuses cacheTileCoordinates, extracted from insertion.
+It still counts all PNG-looking entries for existing progress/cache estimates,
+but requires at least one path that insertion can parse before configuring cache
+limits or saving tiles. It retains the existing preparation decompression pass
+and insertion pass, cache lock/generation guards, writer verification, skipped
+entries and partial counts. Header preflight distinguishes non-ZIP input from
+a valid ZIP with no compatible paths. Document opening/reading failures remain
+distinct from ZIP stream corruption and cache/storage errors.
+
+All new resources and all tile_import_* resources are present in values, de, es,
+fr, it and nl. The three workflow summaries distinguish OpenTopoMap cache tiles
+from independent XYZ layers (historical maps, aerial imagery and QGIS exports).
+Navigation guidance uses actual localized labels; the cache incompatibility
+dialog formats Settings → Local maps → Import local map from resources.
+The translation test now checks the expanded local/import key set and positional
+placeholder types rather than a hard-coded historical key count.
+
+Both JVM flavor suites passed 100 tests each (zero failures/skips), including
+typed-message mapping, known/streamed limits, corruption versus unsupported
+layouts, overlap and expanded localization checks. Existing suites retain
+insufficient-storage, inaccurate sizes, cancellation, cleanup, CRC and publication
+regressions. Both debug builds and the FOSS test APK build passed.
+Pixel 3a/API 32 selected instrumentation reported 21 tests with no failures in
+23.835 s (one optional supplied-package case skipped). The final cache-specific
+run passed two tests in 0.780 s: incompatible/corrupt/missing documents leave
+settings, limits and a sentinel row unchanged, and existing mixed/skipped and
+rejected-write regressions preserve their counts. Tests use isolated cache files
+and restore preferences/configuration; install was in place without uninstall.
+
+Remaining limits: cache streaming validation retains its prior inability to
+authenticate the entire central directory, and cache imports remain non-atomic
+with partial counts on insertion failure. They do not gain local-package
+resource/PNG restrictions. Some incompatible layouts are discovered only after
+the selected document is staged for random access; known size is still checked
+before copying. No attempt is made to identify an ambiguous package. Manual
+picker/error-dialog checks across all locales and real ENOSPC were not performed.
+No MBTiles support, package manifest requirement, limit increase, index
+representation or reader lifecycle changes are included. Changes are uncommitted.
+
 ## UI and lifecycle
 
 The ViewModel owns one import job across rotation; busy state prevents resubmission.
