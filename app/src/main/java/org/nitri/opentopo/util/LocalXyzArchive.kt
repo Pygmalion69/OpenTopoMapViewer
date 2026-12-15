@@ -5,9 +5,19 @@ import java.io.File
 import java.util.zip.ZipFile
 
 /** Indexed reads share exactly the same path rules as managed-package validation. */
-internal class LocalXyzArchive(file: File, val sourceId: String = "local-xyz") : Closeable {
-    private val zip = ZipFile(file)
-    private val index = try { XyzZipIndex.read(zip) } catch (e: Exception) { zip.close(); throw e }
+internal class LocalXyzArchive(
+    file: File,
+    val sourceId: String = "local-xyz",
+    limits: ZipEnvelope.Limits = ZipEnvelope.Limits(),
+    checkActive: () -> Unit = {}
+) : Closeable {
+    private val zip = run {
+        ZipEnvelope.validate(file, limits, checkActive)
+        checkActive()
+        ZipFile(file)
+    }
+    private val index = try { XyzZipIndex.read(zip, limits.entries, checkActive) }
+        catch (e: Exception) { zip.close(); throw e }
     private var closed = false
     val zoomLevels = index.tiles.keys.map { it.z }.toSortedSet()
     val minZoom = zoomLevels.first()

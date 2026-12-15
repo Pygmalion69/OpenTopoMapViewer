@@ -73,10 +73,14 @@ Limits are independent of osmdroid cache preferences:
 | Total inflated entry bytes | 2 GiB |
 | Entry path length | 1,024 characters |
 
-A preflight checks the ordinary ZIP end record and central-directory entry count
-before ZipFile allocates its index. ZIP64, split, encrypted and compression methods
-other than stored/deflate are unsupported. Declared sizes and actual stream reads
-are bounded. Every entry is read, its actual size and CRC checked. Empty ordinary
+A preflight checks ordinary/ZIP64 end records and the central-directory entry count
+before ZipFile allocates its index, both at import and runtime reopening. Ordinary
+ZIP and single-disk ZIP64 (including count-only and forced ZIP64) are supported
+within the same production limits above. ZIP64 does not raise those limits.
+End records, ZIP64 extra fields, local-header consistency and payload ranges are
+checked with bounded, overflow-safe arithmetic. Ordinary ZIPs with exactly 65,535\nentries and no ZIP64 locator are structurally supported when the directory count\nand extent agree; the unchanged 50,000-entry production limit still rejects them.\nLocal-header, compressed-payload and required data-descriptor ranges must not\noverlap, regardless of central-directory order. Two primitive range arrays use\n16 bytes per entry (about 3.8 MiB at a future 250,000-entry limit); cancellable,\nin-place sorting adds no per-entry objects. When general-purpose bit 3 is set,\na matching descriptor is required immediately after the payload. Ordinary and\nZIP64 descriptors, with or without their optional signature, are supported.\nDescriptor CRC/size consistency supplements the independent payload CRC check.\nSplit/encrypted archives and
+compression methods other than stored/deflate remain unsupported. Declared sizes
+and actual stream reads are bounded. Every entry is read, its actual size and CRC checked. Empty ordinary
 directory entries are allowed. Harmless non-tile files are ignored after bounded
 validation, except attribution.txt. PNG-looking paths and numeric malformed tile
 paths are rejected rather than silently discarded. Thus ancillary image thumbnails

@@ -37,7 +37,8 @@ internal class LocalPackageRepository(
     private val root: File,
     private val decodePng: (ByteArray) -> Unit,
     private val archiveLimit: Long = LocalPackageLimits.ARCHIVE_BYTES,
-    private val totalLimit: Long = LocalPackageLimits.TOTAL_BYTES
+    private val totalLimit: Long = LocalPackageLimits.TOTAL_BYTES,
+    private val envelopeLimits: ZipEnvelope.Limits = ZipEnvelope.Limits()
 ) {
     private val installed get() = File(root, "packages")
     private val staging get() = File(root, "staging")
@@ -76,7 +77,9 @@ internal class LocalPackageRepository(
         val directory = File(installed, id)
         if (!directory.isDirectory) return@locked null
         readMetadata(directory)
-        LocalXyzArchive(File(directory, "tiles.zip"), id).also {
+        val context = currentCoroutineContext()
+        LocalXyzArchive(File(directory, "tiles.zip"), id,
+            envelopeLimits.copy(archiveBytes = archiveLimit)) { context.ensureActive() }.also {
             readers.getOrPut(directory.canonicalPath) { mutableListOf() }.apply {
                 removeAll { reference -> reference.get() == null }
                 add(java.lang.ref.WeakReference(it))
@@ -127,7 +130,8 @@ internal class LocalPackageRepository(
             }
             currentCoroutineContext().ensureActive()
             val metadata = try {
-                ZipEnvelope.validate(archive)
+                val context = currentCoroutineContext()
+                ZipEnvelope.validate(archive, envelopeLimits.copy(archiveBytes = archiveLimit)) { context.ensureActive() }
                 validate(archive, id, displayName, progress)
             }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -150,7 +154,8 @@ internal class LocalPackageRepository(
         file: File, id: String, name: String,
         progress: (Boolean, Long, Long) -> Unit
     ): LocalPackage = ZipFile(file).use { zip ->
-        val index = XyzZipIndex.read(zip, LocalPackageLimits.ENTRIES)
+        val indexContext = currentCoroutineContext()
+        val index = XyzZipIndex.read(zip, envelopeLimits.entries) { indexContext.ensureActive() }
         val tileNames = index.tiles.values.map { it.name }.toHashSet()
         var inflated = 0L
         var completed = 0L

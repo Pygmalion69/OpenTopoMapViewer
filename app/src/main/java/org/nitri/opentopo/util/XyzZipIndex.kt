@@ -7,13 +7,16 @@ internal data class XyzTile(val z: Int, val x: Int, val y: Int)
 internal data class XyzZipIndex(val tiles: Map<XyzTile, ZipEntry>, val attributionEntry: ZipEntry?) {
     companion object {
         private val tilePath = Regex("(?:([^/]+)/)?([0-9]+)/([0-9]+)/([0-9]+)\\.png")
-        fun read(zip: ZipFile, maxEntries: Int = LocalPackageLimits.ENTRIES): XyzZipIndex {
+        fun read(zip: ZipFile, maxEntries: Int = LocalPackageLimits.ENTRIES,
+                 checkActive: () -> Unit = {}): XyzZipIndex {
+            checkActive()
             val tiles = LinkedHashMap<XyzTile, ZipEntry>()
             var root: String? = null
             var attribution: ZipEntry? = null
             val names = HashSet<String>()
             var count = 0
             zip.entries().asSequence().forEach { entry ->
+                checkActive()
                 require(++count <= maxEntries) { "Entry limit exceeded" }
                 val name = entry.name
                 require(name.length <= 1024 && !name.startsWith("/") && !name.contains('\\') &&
