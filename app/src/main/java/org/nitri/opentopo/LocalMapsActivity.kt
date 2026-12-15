@@ -95,11 +95,20 @@ internal class LocalMapsViewModel(application: Application) : AndroidViewModel(a
                 withContext(Dispatchers.IO) {
                     // The picker grant survives configuration changes. Do not acquire or
                     // release persistent grants owned by the background importer.
-                    val name = try {
-                        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                            if (it.moveToFirst()) it.getString(0) else null
+                    val document = try {
+                        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+                            if (!it.moveToFirst()) null else {
+                                val nameColumn = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                val sizeColumn = it.getColumnIndex(OpenableColumns.SIZE)
+                                val name = if (nameColumn >= 0 && !it.isNull(nameColumn)) it.getString(nameColumn) else null
+                                val size = if (sizeColumn >= 0 && !it.isNull(sizeColumn)) it.getLong(sizeColumn).takeIf { value -> value >= 0 } else null
+                                name to size
+                            }
                         }
-                    } catch (_: Exception) { null }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                    currentCoroutineContext().ensureActive()
+                    val (name, size) = document ?: (null to null)
                     repository.import(name ?: getApplication<Application>().getString(R.string.local_unnamed), {
                         try {
                             val input = resolver.openInputStream(uri) ?: throw IOException("Provider returned no stream")
@@ -109,7 +118,7 @@ internal class LocalMapsViewModel(application: Application) : AndroidViewModel(a
                                     catch (e: IOException) { throw DocumentUnavailable(e) }
                             }
                         } catch (e: Exception) { throw DocumentUnavailable(e) }
-                    }) { validating, completed, total ->
+                    }, knownSize = size) { validating, completed, total ->
                         mutableState.update { it.copy(validating = validating, completed = completed, total = total) }
                     }
                 }

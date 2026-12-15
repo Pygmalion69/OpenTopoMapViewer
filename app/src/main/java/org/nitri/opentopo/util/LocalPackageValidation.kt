@@ -8,10 +8,10 @@ import java.util.zip.CRC32
 import java.util.zip.Inflater
 
 internal object LocalPackageLimits {
-    const val ARCHIVE_BYTES = 512L * 1024 * 1024
-    const val ENTRIES = 50_000
+    const val ARCHIVE_BYTES = 4L * 1024 * 1024 * 1024
+    const val ENTRIES = 250_000
     const val TILE_BYTES = 2 * 1024 * 1024
-    const val TOTAL_BYTES = 2L * 1024 * 1024 * 1024
+    const val TOTAL_BYTES = 8L * 1024 * 1024 * 1024
     const val METADATA_BYTES = 64 * 1024
 }
 
@@ -30,7 +30,18 @@ internal fun InputStream.readNBytesCompat(limit: Int, checkActive: () -> Unit = 
 
 /** Checks all chunk CRCs and the complete zlib stream before the platform decoder runs. */
 internal object TilePngValidator {
-    fun validate(bytes: ByteArray) {
+    class Workspace : java.io.Closeable {
+        val raw = ByteArray(600_000) // Max 16-bit RGBA, including Adam7 filters.
+        val inflater = Inflater()
+        val compressed = ByteArrayOutputStream()
+        override fun close() { inflater.end() }
+    }
+
+    fun validate(bytes: ByteArray, checkActive: () -> Unit = {}) =
+        Workspace().use { validate(bytes, it, checkActive) }
+
+    fun validate(bytes: ByteArray, workspace: Workspace, checkActive: () -> Unit = {}) {
+        checkActive()
         val input = DataInputStream(ByteArrayInputStream(bytes))
         val signature = ByteArray(8).also { input.readFully(it) }
         require(signature.contentEquals(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10))) { "Not PNG" }
@@ -38,8 +49,9 @@ internal object TilePngValidator {
         var ended = false
         var sawData = false
         var dataEnded = false
-        val compressed = ByteArrayOutputStream()
+        val compressed = workspace.compressed.apply { reset() }
         while (input.available() > 0) {
+            checkActive()
             val length = input.readInt()
             require(length >= 0 && length <= input.available() - 8) { "Truncated PNG" }
             val type = ByteArray(4).also { input.readFully(it) }
@@ -79,13 +91,14 @@ internal object TilePngValidator {
             intArrayOf(0, 0, 8, 8), intArrayOf(4, 0, 8, 8), intArrayOf(0, 4, 4, 8),
             intArrayOf(2, 0, 4, 4), intArrayOf(0, 2, 2, 4), intArrayOf(1, 0, 2, 2),
             intArrayOf(0, 1, 1, 2))
-        val inflater = Inflater()
+        val inflater = workspace.inflater.apply { reset() }
         try {
             val encoded = compressed.toByteArray()
             inflater.setInput(encoded)
-            val raw = ByteArray(600_000) // Max 16-bit RGBA, including Adam7 row filters.
+            val raw = workspace.raw
             var count = 0
             while (!inflater.finished()) {
+                checkActive()
                 require(count < raw.size)
                 val n = inflater.inflate(raw, count, raw.size - count)
                 require(n > 0 || inflater.finished()) { "Truncated PNG zlib" }
@@ -98,11 +111,13 @@ internal object TilePngValidator {
                 val rows = (256 - p[1] + p[3] - 1) / p[3]
                 val rowBytes = (width * channels * depth + 7) / 8
                 repeat(rows) {
+                    checkActive()
                     require(position < count && raw[position].toInt() in 0..4) { "Invalid PNG row" }
                     position += rowBytes + 1
                 }
             }
             require(position == count) { "Wrong PNG data length" }
-        } finally { inflater.end() }
+        } finally { inflater.reset() }
+        checkActive()
     }
 }

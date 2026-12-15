@@ -104,7 +104,7 @@ class ZipEnvelopeTest {
             val f = file(Zip64Fixture.create(count).bytes)
             ZipEnvelope.validate(f, expanded)
             ZipFile(f).use { assertEquals(count, it.size()) }
-            assertThrows(IllegalArgumentException::class.java) { ZipEnvelope.validate(f) }
+            assertThrows(IllegalArgumentException::class.java) { ZipEnvelope.validate(f, expanded.copy(entries = 50_000)) }
             assertThrows(IllegalArgumentException::class.java) {
                 ZipEnvelope.validate(f, expanded.copy(entries = count - 1))
             }
@@ -116,7 +116,7 @@ class ZipEnvelopeTest {
         val f = file(a.bytes)
         ZipEnvelope.validate(f, expanded)
         ZipFile(f).use { assertEquals(65_535, it.size()) }
-        assertThrows(IllegalArgumentException::class.java) { ZipEnvelope.validate(f) }
+        assertThrows(IllegalArgumentException::class.java) { ZipEnvelope.validate(f, expanded.copy(entries = 50_000)) }
         // Understated counts and saturated counts with too few/many records must fail.
         reject(edit(a, a.end + 8, 65_534, 2))
         val small = Zip64Fixture.create(count = 2, zip64 = false)

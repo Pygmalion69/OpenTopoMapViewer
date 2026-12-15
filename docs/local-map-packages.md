@@ -65,26 +65,73 @@ Limits are independent of osmdroid cache preferences:
 
 | Resource | Limit |
 | --- | --- |
-| Copied ZIP bytes | 512 MiB |
-| All ZIP entries, including directories and metadata | 50,000 |
+| Copied ZIP bytes | 4 GiB (4,294,967,296 bytes) |
+| All ZIP entries, including directories and metadata | 250,000 |
 | Central directory | 32 MiB |
 | Inflated bytes per PNG tile | 2 MiB |
 | Inflated bytes per non-tile entry / attribution | 64 KiB |
-| Total inflated entry bytes | 2 GiB |
+| Total inflated entry bytes | 8 GiB (8,589,934,592 bytes) |
 | Entry path length | 1,024 characters |
 
 A preflight checks ordinary/ZIP64 end records and the central-directory entry count
 before ZipFile allocates its index, both at import and runtime reopening. Ordinary
-ZIP and single-disk ZIP64 (including count-only and forced ZIP64) are supported
-within the same production limits above. ZIP64 does not raise those limits.
-End records, ZIP64 extra fields, local-header consistency and payload ranges are
-checked with bounded, overflow-safe arithmetic. Ordinary ZIPs with exactly 65,535\nentries and no ZIP64 locator are structurally supported when the directory count\nand extent agree; the unchanged 50,000-entry production limit still rejects them.\nLocal-header, compressed-payload and required data-descriptor ranges must not\noverlap, regardless of central-directory order. Two primitive range arrays use\n16 bytes per entry (about 3.8 MiB at a future 250,000-entry limit); cancellable,\nin-place sorting adds no per-entry objects. When general-purpose bit 3 is set,\na matching descriptor is required immediately after the payload. Ordinary and\nZIP64 descriptors, with or without their optional signature, are supported.\nDescriptor CRC/size consistency supplements the independent payload CRC check.\nSplit/encrypted archives and
-compression methods other than stored/deflate remain unsupported. Declared sizes
-and actual stream reads are bounded. Every entry is read, its actual size and CRC checked. Empty ordinary
-directory entries are allowed. Harmless non-tile files are ignored after bounded
-validation, except attribution.txt. PNG-looking paths and numeric malformed tile
-paths are rejected rather than silently discarded. Thus ancillary image thumbnails
-and numeric metadata directory names are unsupported; omit them from the ZIP.
+ZIP and single-disk ZIP64 (including count-only and forced ZIP64) are supported.
+Ordinary ZIPs with exactly 65,535 entries and no ZIP64 locator are accepted only
+when their complete directory count and extent agree. ZIP64 size/offset fields
+use checked, bounded 64-bit arithmetic. Split/encrypted archives and compression
+methods other than stored/deflate remain unsupported.
+
+Local-header, compressed-payload and required data-descriptor ranges must not
+overlap, regardless of central-directory order. Two primitive range arrays use
+16 bytes per entry (about 3.8 MiB at 250,000 entries); cancellable in-place sorting
+adds no per-entry objects. When general-purpose bit 3 is set, a matching descriptor
+is required immediately after the payload. Ordinary and ZIP64 descriptors, with
+or without their optional signature, are supported. Descriptor CRC/size consistency
+supplements the independent payload CRC check. The 32 MiB central-directory cap
+is independent of the entry cap: unusually long names/extras can reach it first.
+
+Import checks provider-reported OpenableColumns.SIZE before opening the document
+stream. Known oversized documents are rejected without copying. For a known size,
+the staging volume must have that many available bytes plus a 16 MiB reserve.
+This is advisory: providers may omit or misreport size, free space may change,
+and filesystem/write/sync errors still abort and clean staging. Unknown or
+understated sizes cannot bypass the streaming archive limit. There is one staged
+archive, retained after same-filesystem directory rename; publication does not
+make a second archive copy. The original source and existing installed packages
+remain additional disk consumers. Inflated tiles are never extracted to disk.
+
+Import scans retain coordinate/name sets only while checking paths, duplicates
+and bounds. Runtime directly builds sorted primitive coordinate keys aligned with
+exact original ZIP names; binary search and ZipFile.getEntry provide random access.
+No intermediate coordinate map or retained ZipEntry array is built. Capacity is
+bounded by the validated entry count; sorting is in place and cancellable, with
+adjacent-key duplicate detection. The immutable lazy coordinate view allocates
+coordinates only when iterated. Closing the reader clears its arrays and drops
+the index; an already-held view becomes empty. Remaining coordinate hash sets
+use a mixed hash preserving data-class equality. Path safety scans avoid split
+lists; the existing tile-path grammar remains unchanged.
+Payload validation retains a small summary rather than a second complete index
+or tile-name set.
+Zooms and geographic bounds are accumulated without tile-sized intermediate lists.
+A per-import PNG workspace reuses a 600,000-byte scanline buffer, inflater and
+compressed-data buffer; Android bitmaps are decoded and recycled one at a time.
+Copy and inflated budgets use Long counters, narrowing only individual bounded
+buffer lengths. Copy progress reports actual bytes even if a provider size is
+inaccurate; phase changes and final counts are always emitted, with intermediate
+updates throttled to at most five per second.
+
+Declared sizes and actual reads are bounded. Every entry's size and CRC are
+checked. Empty ordinary directory entries are allowed. Harmless non-tile files
+are ignored after bounded validation, except attribution.txt. PNG-looking paths
+and numeric malformed tile paths are rejected rather than silently discarded.
+Ancillary image thumbnails and numeric metadata directory names are unsupported.
+
+Cancellation is checked during copy chunks, envelope walking/sorting, index
+construction, payload reads, PNG chunks/inflation/scanlines and before/after
+platform decoding. Platform ZipFile construction, provider reads, fsync and
+BitmapFactory decoding remain blocking calls; their internal execution cannot
+be interrupted cooperatively. Each is bounded by the validated resource limits.
+No validation is sampled or skipped and there is no extra archive decompression pass.
 
 Reject absolute paths, backslashes, drive/URI colons, control characters, empty,
 dot or parent components, duplicate names or XYZ coordinates (including alternate
@@ -94,6 +141,340 @@ zlib data, expected scanline lengths/filters (including Adam7), then Android
 BitmapFactory decoding. Decoded bitmaps are immediately recycled. ZIP and PNG
 truncation/corruption fail the entire import. One entry/tile is held at a time;
 no decoded tiles accumulate. Write/space failures clean staging without publication.
+
+## Large-package measurements (2026-12-15)
+
+Measured on a Pixel 7a running Android 17/API 37, with the FOSS debug APK and
+instrumentation runner. The on-device fixture contains 250,000 actual 256 × 256
+PNG tiles at distinct XYZ coordinates. Eight deterministic, nontrivial grayscale
+block-pattern images are repeated; these are synthetic rasters, not a downloaded
+catalogue package. ZIP entries use STORED compression. No empty ancillary entries
+substitute for tiles. Generation took 13.411 seconds and is excluded from import.
+
+| Measurement | Result |
+| --- | --- |
+| Archive bytes, measured | 2,719,654,878 (2.533 GiB) |
+| Entry/tile count | 250,000 |
+| PNG payload bytes, calculated from STORED ZIP structure | 2,693,875,000 |
+| Full import, including copy, validation, sync and publication | 464.203 s |
+| Runtime reopen, including envelope and index | 17.927 s |
+| Random reads checked against generated PNG bytes | 1,000 passed |
+| Copy cancellation to completion/cleanup | 1 ms |
+| Payload-validation cancellation to completion/cleanup | 112 ms |
+| Runtime-reopen cancellation to completion | 1 ms |
+| Peak sampled import Java heap used | 252.4 MiB |
+| Peak sampled import native heap allocated | 255.7 MiB |
+| Peak sampled import process PSS | 741.9 MiB |
+| Peak sampled reopen Java heap used | 220.3 MiB |
+| Peak sampled reopen native heap allocated | 239.7 MiB |
+| Peak sampled reopen process PSS | 565.9 MiB |
+
+Memory is sampled every 250 ms with Runtime/Debug APIs in the process. It includes
+the app, runner, transient allocations, uncollected garbage and other process
+resources; it is not incremental retained-index memory. Samples can miss brief
+peaks and the sampler adds overhead. Java/native/PSS peaks need not coincide and
+must not be added together. These measurements do not establish a speedup over
+Step 1 or a guarantee for other PNG corpora, Android runtimes or devices.
+
+The 16-bytes-per-entry overlap-array figure (3.8 MiB at 250,000 entries) is a
+calculated allocation bound, not a measured total memory figure. The 8 GiB
+inflated budget and exact 4 GiB archive boundary are exercised with Long-accounting
+tests and sparse files; this run validates about 2.5 GiB of PNG payloads. Runtime
+index memory remains proportional to entry count and name/extra-field sizes.
+The substantial measured process memory makes API 24 and smaller-memory devices
+important remaining compatibility tests; they were not available for this run.
+
+Both JVM flavor suites passed 90 tests each. The selected Android instrumentation
+run reported eight tests with no failures; manual picker/sample-dependent cases
+were skipped. It covered ZIP64 variants, independent package lifecycle, rapid
+layer switching, the large import, random access, removal and preservation of the
+installed package after cancellation. Exact resource boundaries, size prechecks,
+unknown/inaccurate size claims, insufficient storage, write-failure cleanup and
+copy/envelope/index/PNG cancellation are covered by automated regression tests.
+
+Reproduce by building/installing the FOSS app and test APK without uninstalling
+user data, then running the large test explicitly:
+
+```sh
+./gradlew testFossDebugUnitTest testPlayDebugUnitTest installFossDebug installFossDebugAndroidTest
+adb shell am instrument -w -e largeXyz true \
+  -e class org.nitri.opentopo.util.LargeLocalPackageDeviceTest \
+  org.nitri.opentopo.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The large test requires space for its generated source, installed package and a
+cancelled staging copy plus a margin, and removes only its private temporary
+store. It emits JSON measurements through instrumentation status and logcat.
+Raw results are retained in [local-map-package-performance.json](local-map-package-performance.json).
+
+## Step 2 reopening and memory review (2026-12-15)
+
+This follow-up changed instrumentation only; no production reader, validation,
+controller, limits, cache importer or UI code was changed. Raw snapshots and
+methodological caveats are in [local-map-package-profile.json](local-map-package-profile.json).
+The historical Pixel 7a measurements above remain unchanged.
+
+### Pixel 3a measurements
+
+The available Pixel 3a (Android 12L/API 32) reports a 256 MiB application heap
+limit and memory class (512 MiB large-memory class is not the active heap limit).
+Only 1.23 GiB was free on /data. The original 2.533 GiB fixture was therefore
+skipped by the test's storage guard. A lower-entropy corpus of 250,000 actual
+256 × 256 PNG tiles, eight repeated deterministic block patterns, produced a
+255,342,378-byte STORED ZIP. This preserves index scale, not original I/O or PNG
+decoding workload. Generation took 6.723 s.
+
+| Measurement | Result |
+| --- | --- |
+| Full import | 672.537 s |
+| Actual repository reopen | 18.650 s |
+| Existing reader: 1,000 verified random reads | 171 ms |
+| Separate staged run: envelope | 2.108 s |
+| Separate staged run: ZipFile construction | 0.165 s |
+| Separate staged run: XYZ index | 10.868 s |
+| Separate staged run: reader zooms/key-view initialization | 0.00031 s |
+| Compact prototype conversion plus in-place sort | 0.515 s |
+| Compact prototype: 1,000 verified random reads | 133 ms |
+| Copy / payload / reopen cancellation | 14 / 63 / 2 ms |
+
+The staged run follows the actual reopen, with forced GC between stages and
+warmer filesystem caches. Its 13.141 s sum cannot be subtracted from the 18.650 s
+actual run to attribute the difference to initialization; repository locks,
+metadata and scheduling were not independently timed. Nor can these stages
+retroactively split the Pixel 7a's 17.927 s. They establish that XYZ scanning is
+the dominant measured phase here, with envelope validation second. ZipFile
+construction itself is relatively small.
+
+Before fixture generation the process used 2.53 MiB Java and 174.66 MiB PSS.
+This includes the instrumentation/app baseline, not a fully rendered map.
+Import sampled peaks without periodic PSS sampling were 113.72 MiB Java and
+185.60 MiB native. Post-import forced-GC Java was 6.82 MiB and PSS 181.42 MiB.
+About 3.52 GiB of cumulative Java allocations occurred during import; this is
+allocation churn, not simultaneously retained memory. Actual reopening sampled
+124.93 MiB Java peak; with the reader open the collected Java total was 74.26 MiB,
+about 67.43 MiB above the post-import snapshot. Its process PSS was 376.60 MiB.
+These observations do not establish the peak with an active map and tile cache.
+
+Adjacent collected staged snapshots attribute approximately 17.55 MiB Java to
+ZipFile construction and another 49.87 MiB to the application XYZ index.
+Index construction allocated about 224.91 MiB cumulatively; envelope traversal
+about 45.54 MiB. The envelope's two primitive range arrays alone are a calculated
+3.81 MiB at this entry count, with a small fixed page cache; local-header byte
+arrays and record parsing add churn. The index retains coordinates, HashMap
+nodes, ZipEntry objects and exact names/extras. Temporary duplicate-name sets,
+path splitting, regex groups and numeric substrings add allocations. Import's
+summary scan also uses a coordinate set, followed by bounded payload buffers,
+PNG chunk handling and platform bitmap decode/recycle operations.
+
+These are GC-assisted estimates, not heap-dump dominator sizes. The staged
+baseline remained about 52 MiB above post-import Java after the prior reader
+was closed; exact remaining GC roots were not established. Closed readers keep
+their index fields until the reader becomes unreachable; test/coroutine locals
+can affect collection. Use adjacent stage deltas rather than treating absolute
+staged PSS as one reader's footprint. Native allocation reporting became zero
+after import, inconsistent with earlier nonzero readings, so those zero values
+must not be interpreted as no native memory. PSS and native/Java peaks must not
+be added together. The original Pixel 7a sampled peaks likewise cannot be called
+retained package memory or compared without baseline/corpus/runtime corrections.
+
+### Focused index proposals
+
+XyzTile's generated data-class hash is effectively (31*z+x)*31+y. For the fixture
+grid it produces just 16,329 distinct hash values for 250,000 coordinates.
+A separate on-device control observed 247,768 HashMap tree nodes. Building that
+coordinate map took 774.7 ms and about 21.26 MiB incremental collected Java.
+An experimental mixed hash produced zero tree nodes, 349.9 ms insertion and
+about 13.70 MiB, saving about 7.56 MiB. This isolates map behavior; it does not
+promise a comparable percentage improvement in full validation. A well-mixed
+hash preserving equality is a small potential first change for both runtime
+maps and import coordinate sets, with collision/adversarial tests still needed.
+
+A test-only compact prototype uses sorted primitive 64-bit coordinate keys and
+an aligned array of exact original entry names. Keys pack z/x/y within their
+validated ranges; random access performs binary search, then ZipFile.getEntry
+and the existing bounded payload read. Keeping exact names preserves optional
+roots, Unicode and padded numeric spellings. Reconstructing canonical names
+would break supported archives. Four layout fixtures, including zoom 29 and
+maximum coordinates, passed exact-name lookup and payload comparisons.
+
+The collected incremental application index dropped from 49.87 MiB to 10.54 MiB,
+saving 39.32 MiB (about 79% of that application index); ZipFile's own index remains.
+Primitive keys plus reference slots cost approximately 3–4 MiB at 250,000 entries,
+depending on reference width, before retained name strings/headers. Reads passed
+and did not show a regression in this warm single run; 133 versus 171 ms is not a
+statistically established speedup. The prototype first builds the old map, so it
+does not demonstrate a lower construction peak. A production candidate should
+build bounded primitive arrays directly, sort cooperatively, reject duplicate
+coordinates and names, retain all existing path/format checks, and expose an
+immutable lazy coordinate view for viewport consumers. Avoid boxed Long maps or
+another permanent coordinate set. Keep ZipFile and all envelope/CRC/PNG checks.
+Test reversed directory order, sparse/multiple zooms, alternate numeric spellings,
+missing tiles and cancellation throughout direct construction before adoption.
+
+Further small candidates are reducing path-parser temporary allocations and
+avoiding overlap sorting only when an explicitly checked ordered/nonoverlapping
+fast path succeeds. Never assume central-directory order. Envelope page reads
+may fetch substantial surrounding payload around local headers (especially with
+larger tiles); that is an I/O hypothesis, not a measured byte attribution here.
+Profile before changing the bounded validator. No extra decompression pass or
+persistent validation cache is proposed.
+
+### Pause/resume ownership review
+
+MapFragment.onPause calls LocalMapLayer.pause, which retires the overlay,
+detaches the provider and closes the archive; onResume opens and validates again.
+LocalMapLayer.destroy also pauses and cancels its scope. ArchiveModule.detach
+currently closes its reader, so simply keeping a field would retain a closed
+handle. The same-selection refresh fast path assumes its overlay's reader is
+still live. There is no existing controller memory-pressure callback.
+
+Retaining at most one already validated, still-open reader during a short pause
+within the same live view/controller is practical. It can eliminate a repeated
+full reopen without persisting trust across fresh file opens. Separate reader
+ownership from provider detach, or explicitly preserve the provider while
+quiescing requests and clearing bitmap caches. Do not retain all decoded tiles.
+Pending opens must still cancel and generation guards must reject stale results.
+
+Switching, hiding, package removal, view destruction and resource-release policy
+must close the retained reader. Repository removal already closes registered
+readers under its lock, synchronized against reads; resume must detect a closed
+reader rather than use the same-selection fast path blindly. Do not retain a
+reader through activity destruction or revive it after removal. Close/drop all
+strong index/key-view references on release. Once released, reopening runs the
+entire current validation again.
+
+For pressure handling, use an explicit short retention policy, foreground/UI
+visibility and destruction cleanup as well as appropriate trim notifications.
+Do not rely only on legacy running-low/onLowMemory callbacks: modern Android
+no longer delivers several of these. See the official
+[ComponentCallbacks2 contract](https://developer.android.com/reference/android/content/ComponentCallbacks2).
+A callback must not leak the activity/controller. Compact indexing should precede
+longer retention on small heaps. Tests should cover rapid pause/resume, timeout,
+background/trim, switching, removal during pause/read, destruction and cancelled
+opens, and verify exactly-once close with no stale overlay adoption.
+
+### Follow-up verification and limits
+
+The reduced large import/reopen/random-access/removal/cancellation test passed
+on Pixel 3a (745.949 s runner total), preserving the existing installed-package
+checks. The isolated hash and four compact-layout controls passed (5.034 s).
+FOSS test APK build/install and git diff --check passed. Installation used
+install-in-place and direct am instrument; no uninstall or app-data clear.
+No OOM or validation failure occurred in the reduced corpus run. No Pixel 7a was
+available for a matching repeat; API 24 and a full-size corpus on the Pixel 3a
+remain untested. JVM suites were not rerun for these instrumentation-only probes.
+
+Reproduce the diagnostic profile with the existing large test and runner flags
+largeXyz=true, profileXyz=true, profileSmallTiles=true. Omit profileSmallTiles for
+the original multi-GiB corpus when sufficient test storage is available.
+Run LocalIndexHashProbeTest separately for hash/layout controls. Forced-GC stage
+probes perturb execution and are intentionally absent from production code.
+
+## Step 2a — direct compact indexing (2026-12-15)
+
+Runtime XyzZipIndex now builds a LongArray of packed z/x/y keys and an aligned
+array of exact original ZIP names directly from the bounded entry traversal.
+There is no intermediate HashMap<XyzTile, ZipEntry>. The validated entry count
+bounds capacity (including unused ancillary-entry slots). In-place heap sorting
+checks cancellation at every heap operation; an adjacent-key pass checks both
+cancellation and duplicate coordinates. The key packs five zoom bits and 29 bits
+per axis into 63 nonnegative bits, preserving the complete zoom 0–29 range.
+
+LocalXyzArchive.read binary-searches the key then calls ZipFile.getEntry using
+the exact name and the existing bounded payload reader. Missing or out-of-range
+coordinates return no tile. No canonical name is reconstructed. The lazy
+immutable coordinate set supports logarithmic membership and generates XyzTile
+objects on iteration, without a second retained collection. Iteration therefore
+allocates coordinates transiently, unlike the former retained-key set. Close
+clears both arrays and nulls the reader's index; an external view/iterator does
+not keep the backing arrays alive. Membership and iteration steps synchronize
+against release. No pause/resume ownership change was made.
+
+Remaining coordinate hash sets use mixed hashing with unchanged equality. The
+250,000-coordinate distribution regression checks distinct hashes and bucket
+occupancy. Path safety now scans characters/component boundaries without a
+split list; the tile-path regex and ancillary-path classification remain intact.
+Duplicate entry names are still checked, independently of coordinate duplicates.
+Envelope validation still precedes ZipFile on every import/open. No ZIP64,
+CRC, PNG, byte/entry/directory/path limits, storage or publication checks changed.
+No persistent index, cache importer or UI changes were made.
+
+CompactXyzIndexTest and its Android counterpart cover exact padded/Unicode/root
+names, sparse multiple zooms, zoom-29 maxima, ordinary/count-only/forced ZIP64,
+reversed directories, duplicate numeric spellings, missing/out-of-range tiles,
+path safety, immutable/released views, coordinate hashing, and cancellation in
+scan, heap construction/extraction and duplicate traversal. Existing envelope
+and repository suites continue to cover malformed ZIP structures, duplicate
+names, resource limits, payload validation and atomic failure cleanup.
+
+Both JVM flavors passed 97 tests each, zero failures/errors/skips. FOSS and Play
+debug builds and the FOSS instrumentation APK build passed. Direct Android
+instrumentation on Pixel 3a reported 14 tests with no failures in 19.688 seconds
+(compact regressions, ZIP64, package lifecycle and layer switching/removal).
+Two optional supplied-package tests were skipped by assumptions; runner totals
+include these. Installation was in place, without uninstall or clearing app data.
+Only the Pixel 3a was connected; the Pixel 7a was unavailable.
+
+The matching Pixel 3a corpus (250,000 actual PNG tiles, 255,342,378-byte STORED ZIP,
+block64/levels2/eight deterministic seeds) completed successfully. Payload generation
+is unchanged; ZIP timestamps need not be byte-identical. Full import, reopening,
+random reads, rendering, cancellation cleanup, preservation checks and removal passed.
+Raw data is in [local-map-package-compact-performance.json](local-map-package-compact-performance.json).
+
+| Pixel 3a measurement | Before | Direct compact index |
+| --- | --- | --- |
+| Full import | 672.537 s | 661.473 s |
+| Actual repository reopen | 18.650 s | 15.196 s |
+| Staged XYZ construction, including sort/duplicate checks | 10.868 s | 7.099 s |
+| Collected incremental application index Java | 49.87 MiB | 10.54 MiB |
+| Cumulative Java allocation during staged index construction | 224.91 MiB | 139.50 MiB |
+| Sampled reopening Java peak | 124.93 MiB | 81.42 MiB |
+| Sampled import Java peak | 113.72 MiB | 95.54 MiB |
+| Verified 1,000 random reads through production reader | 171.2 ms | 75.5 ms |
+| Copy / payload / reopening cancellation | 14 / 63 / 2 ms | 3 / 59 / 1 ms |
+
+The collected application-index reduction is about 39.33 MiB (79%); the staged
+construction time was about 35% lower in these runs. This demonstrates direct
+construction rather than conversion from the old map. The staged direct-index
+sampled total Java peak was 90.99 MiB; no identically sampled phase-only baseline
+exists. After closing the actual reader, collected process Java returned to
+6.87 MiB, close to the 6.86 MiB post-import snapshot, despite retained test locals.
+This supports the explicit array-release behavior without claiming a heap-dump
+root analysis or proving the cause of the historical post-close retention.
+
+New staged envelope time was 2.121 s, ZipFile construction 0.168 s and remaining
+reader initialization 0.00020 s. Staging uses GC between phases and a later warm
+run, so its sum does not explain the complete 15.196-second actual open. No
+persistent validation shortcut was introduced. The ZipFile platform index still
+costs about 17.55 MiB incremental collected Java in this run.
+
+An additional real LocalMapLayer/provider/MapView was created with isolated
+preferences and the same test repository, network access disabled, and a
+1000 × 1000 offscreen bitmap. It waited for a known fixture tile from the local
+provider and drew the map. Opening plus first tile/draw took 18.278 s; collected
+process Java was 33.14 MiB and PSS 266.01 MiB while the view/provider were live.
+This is offscreen rendering, not a fully displayed activity or long-running
+panning benchmark, and there is no equivalent before measurement. Destruction
+closed the reader and detached the view without changing the existing lifecycle.
+
+Measurements are individual observations, not statistical guarantees; cache state,
+GC and thermal scheduling were not controlled. Sampling can miss peaks. Java
+deltas are GC-assisted estimates, not retained heap-dump sizes, and the historical
+stage baseline contained extra objects, so comparison uses adjacent deltas.
+Native reporting again became zero after import and is unreliable; no native
+memory reduction is claimed. PSS varies independently and is not additive with
+Java/native counters. Timed cancellation covers whole import/reopen phases;
+deterministic JVM/Android regressions separately exercise scan, heap construction,
+extraction and duplicate-walk cancellation checkpoints.
+
+Pixel 3a's active Java heap limit remains 256 MiB. No OOM occurred. Only the
+reduced matching corpus fits the available device storage; the original 2.533 GiB
+Pixel 7a corpus was not repeated here. Pixel 7a and API 24 were unavailable.
+The sorted arrays remain bounded by all-entry count, so ancillary-heavy archives
+can leave unused slots (at most about 3–4 MiB of arrays at 250,000 entries).
+Lazy viewport iteration creates transient coordinate objects; ZipFile metadata
+and PNG decode/native allocations remain. These are remaining costs, not reasons
+to weaken validation. All changes remain uncommitted.
 
 ## UI and lifecycle
 

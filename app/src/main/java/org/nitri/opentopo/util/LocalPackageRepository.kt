@@ -14,9 +14,6 @@ import java.util.Properties
 import java.util.UUID
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
-import kotlin.math.PI
-import kotlin.math.atan
-import kotlin.math.sinh
 
 internal class InvalidLocalPackage(cause: Exception) : Exception(cause)
 
@@ -38,7 +35,9 @@ internal class LocalPackageRepository(
     private val decodePng: (ByteArray) -> Unit,
     private val archiveLimit: Long = LocalPackageLimits.ARCHIVE_BYTES,
     private val totalLimit: Long = LocalPackageLimits.TOTAL_BYTES,
-    private val envelopeLimits: ZipEnvelope.Limits = ZipEnvelope.Limits()
+    private val envelopeLimits: ZipEnvelope.Limits = ZipEnvelope.Limits(),
+    private val availableBytes: (File) -> Long? = { it.usableSpace.takeIf { space -> space >= 0 } },
+    private val storageReserve: Long = 16L * 1024 * 1024
 ) {
     private val installed get() = File(root, "packages")
     private val staging get() = File(root, "staging")
@@ -104,9 +103,31 @@ internal class LocalPackageRepository(
     suspend fun import(
         displayName: String,
         openDocument: () -> InputStream,
+        knownSize: Long? = null,
         progress: (validating: Boolean, completed: Long, total: Long) -> Unit = { _, _, _ -> }
     ): LocalPackage = locked {
+        val documentBytes = knownSize?.takeIf { it >= 0 }
+        require(documentBytes == null || documentBytes <= archiveLimit) { "Archive byte limit exceeded" }
         recover()
+        if (documentBytes != null) {
+            // The archive is staged once, then renamed on this same filesystem.
+            // Provider size and free space are advisory; writes and the streaming cap remain authoritative.
+            val available = availableBytes(staging)
+            if (available != null && (documentBytes > available ||
+                    storageReserve > available - documentBytes)) {
+                throw java.io.IOException("Not enough storage for local map staging")
+            }
+        }
+        var lastPhase: Boolean? = null
+        var lastReport = 0L
+        fun report(validating: Boolean, completed: Long, total: Long, force: Boolean = false) {
+            val now = System.nanoTime()
+            if (force || lastPhase != validating || now - lastReport >= 200_000_000L) {
+                progress(validating, completed, total)
+                lastPhase = validating
+                lastReport = now
+            }
+        }
         val id = UUID.randomUUID().toString()
         val directory = File(staging, id)
         check(directory.mkdir()) { "Cannot create staging" }
@@ -114,17 +135,11 @@ internal class LocalPackageRepository(
             val archive = File(directory, "tiles.zip")
             openDocument().use { input ->
                 FileOutputStream(archive).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var bytes = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), archiveLimit - bytes + 1).toInt())
-                        if (count < 0) break
-                        bytes += count
-                        require(bytes <= archiveLimit) { "Archive byte limit exceeded" }
-                        output.write(buffer, 0, count)
-                        progress(false, bytes, 0)
+                    val context = currentCoroutineContext()
+                    val bytes = copyLocalArchive(input, output, archiveLimit, { context.ensureActive() }) {
+                        report(false, it, documentBytes?.takeIf { size -> size >= it } ?: 0L)
                     }
+                    report(false, bytes, bytes, force = true)
                     output.fd.sync()
                 }
             }
@@ -132,7 +147,7 @@ internal class LocalPackageRepository(
             val metadata = try {
                 val context = currentCoroutineContext()
                 ZipEnvelope.validate(archive, envelopeLimits.copy(archiveBytes = archiveLimit)) { context.ensureActive() }
-                validate(archive, id, displayName, progress)
+                validate(archive, id, displayName) { phase, done, total -> report(phase, done, total, done == total) }
             }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { throw InvalidLocalPackage(e) }
@@ -155,45 +170,42 @@ internal class LocalPackageRepository(
         progress: (Boolean, Long, Long) -> Unit
     ): LocalPackage = ZipFile(file).use { zip ->
         val indexContext = currentCoroutineContext()
-        val index = XyzZipIndex.read(zip, envelopeLimits.entries) { indexContext.ensureActive() }
-        val tileNames = index.tiles.values.map { it.name }.toHashSet()
-        var inflated = 0L
-        var completed = 0L
-        var attribution: String? = null
-        zip.entries().asSequence().forEach { entry ->
-            currentCoroutineContext().ensureActive()
-            val tile = entry.name in tileNames
-            val limit = if (tile) LocalPackageLimits.TILE_BYTES else LocalPackageLimits.METADATA_BYTES
-            require(entry.size in 0..limit.toLong()) { "Declared entry size exceeds limit" }
-            val context = currentCoroutineContext()
-            val remaining = minOf(limit.toLong(), totalLimit - inflated).toInt()
-            val bytes = zip.getInputStream(entry).use {
-                it.readNBytesCompat(remaining) { context.ensureActive() }
+        // Import retains duplicate-check sets only during inspection, then a small summary.
+        // Only runtime readers need a ZipEntry lookup map.
+        val summary = XyzZipIndex.inspect(zip, envelopeLimits.entries) { indexContext.ensureActive() }
+        val budget = InflatedBudget(totalLimit)
+        val workspace = TilePngValidator.Workspace()
+        try {
+            var completed = 0L
+            var attribution: String? = null
+            zip.entries().asSequence().forEach { entry ->
+                currentCoroutineContext().ensureActive()
+                // The completed index pass already rejected every PNG-looking non-tile path.
+                val tile = !entry.isDirectory && entry.name.endsWith(".png")
+                val limit = if (tile) LocalPackageLimits.TILE_BYTES else LocalPackageLimits.METADATA_BYTES
+                require(entry.size in 0..limit.toLong()) { "Declared entry size exceeds limit" }
+                val context = currentCoroutineContext()
+                val remaining = budget.remaining(limit)
+                val bytes = zip.getInputStream(entry).use {
+                    it.readNBytesCompat(remaining) { context.ensureActive() }
+                }
+                budget.add(bytes.size)
+                require(bytes.size.toLong() == entry.size) { "Truncated ZIP entry" }
+                val crc = CRC32().apply { update(bytes) }
+                require(crc.value == entry.crc) { "ZIP CRC mismatch" }
+                if (entry.isDirectory) require(bytes.isEmpty())
+                if (tile) {
+                    TilePngValidator.validate(bytes, workspace) { context.ensureActive() }
+                    decodePng(bytes)
+                    context.ensureActive()
+                } else if (entry.name == summary.attributionName) {
+                    attribution = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().trim().ifEmpty { null }
+                }
+                progress(true, ++completed, zip.size().toLong())
             }
-            inflated += bytes.size
-            require(inflated <= totalLimit) { "Total inflated byte limit exceeded" }
-            require(bytes.size.toLong() == entry.size) { "Truncated ZIP entry" }
-            val crc = CRC32().apply { update(bytes) }
-            require(crc.value == entry.crc) { "ZIP CRC mismatch" }
-            if (entry.isDirectory) require(bytes.isEmpty())
-            if (tile) {
-                TilePngValidator.validate(bytes)
-                decodePng(bytes)
-            } else if (entry.name == index.attributionEntry?.name) {
-                attribution = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().trim().ifEmpty { null }
-            }
-            progress(true, ++completed, zip.size().toLong())
-        }
-        val tiles = index.tiles.keys
-        fun longitude(x: Long, z: Int) = x.toDouble() / (1L shl z) * 360.0 - 180.0
-        fun latitude(y: Long, z: Int) = atan(sinh(PI * (1.0 - 2.0 * y / (1L shl z)))) * 180.0 / PI
-        LocalPackage(
-            id, name.take(200).ifBlank { id }, tiles.map { it.z }.distinct().sorted(), tiles.size,
-            tiles.minOf { longitude(it.x.toLong(), it.z) },
-            tiles.minOf { latitude(it.y.toLong() + 1, it.z) },
-            tiles.maxOf { longitude(it.x.toLong() + 1, it.z) },
-            tiles.maxOf { latitude(it.y.toLong(), it.z) }, attribution
-        )
+            LocalPackage(id, name.take(200).ifBlank { id }, summary.zoomLevels, summary.tileCount,
+                summary.west, summary.south, summary.east, summary.north, attribution)
+        } finally { workspace.close() }
     }
 
     private fun properties(p: LocalPackage) = Properties().apply {

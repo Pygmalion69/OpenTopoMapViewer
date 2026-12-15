@@ -12,7 +12,9 @@ internal object LocalMapViewport {
         visibleBounds: LocalMapBounds? = null
     ): LocalMapTarget {
         require(tiles.isNotEmpty())
-        val zooms = tiles.map { it.z }.distinct().sorted()
+        var zoomMask = 0
+        for (tile in tiles) zoomMask = zoomMask or (1 shl tile.z)
+        val zooms = (0..29).filter { zoomMask and (1 shl it) != 0 }
         val zoom = zooms.lastOrNull { it <= fittedZoom } ?: zooms.first()
         val n = 2.0.pow(zoom)
         val lat = Math.toRadians(latitude.coerceIn(-85.05112878, 85.05112878))
@@ -36,6 +38,6 @@ internal object LocalMapViewport {
             }
         }
         return LocalMapTarget(zoom, if (visible) null else
-            tiles.filter { it.z == zoom }.minWith(compareBy<XyzTile> { it.x }.thenBy { it.y }))
+            tiles.asSequence().filter { it.z == zoom }.minWith(compareBy<XyzTile> { it.x }.thenBy { it.y }))
     }
 }

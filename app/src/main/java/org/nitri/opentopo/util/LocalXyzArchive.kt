@@ -16,19 +16,20 @@ internal class LocalXyzArchive(
         checkActive()
         ZipFile(file)
     }
-    private val index = try { XyzZipIndex.read(zip, limits.entries, checkActive) }
+    private var index: XyzZipIndex? = try { XyzZipIndex.read(zip, limits.entries, checkActive) }
         catch (e: Exception) { zip.close(); throw e }
     private var closed = false
-    val zoomLevels = index.tiles.keys.map { it.z }.toSortedSet()
+    val zoomLevels = index!!.summary.zoomLevels.toSortedSet()
     val minZoom = zoomLevels.first()
     val maxZoom = zoomLevels.last()
-    val tileCount = index.tiles.size
-    // Immutable coordinate snapshot; no tile IO is needed to plan a sparse-package viewport.
-    val tiles: Set<XyzTile> = index.tiles.keys.toSet()
+    val tileCount = index!!.tiles.size
+    // Immutable view of the one retained index; no duplicate coordinate hash table.
+    val tiles: Set<XyzTile> @Synchronized get() = index?.tiles ?: emptySet()
 
     @Synchronized fun read(z: Int, x: Int, y: Int): ByteArray? {
         if (closed) return null
-        val entry = index.tiles[XyzTile(z, x, y)] ?: return null
+        val name = index?.entryName(z, x, y) ?: return null
+        val entry = zip.getEntry(name) ?: return null
         return zip.getInputStream(entry).use { input ->
             val bytes = input.readNBytesCompat(LocalPackageLimits.TILE_BYTES)
             bytes
@@ -36,6 +37,10 @@ internal class LocalXyzArchive(
     }
 
     @Synchronized override fun close() {
-        if (!closed) { closed = true; zip.close() }
+        if (!closed) {
+            closed = true
+            index?.release(); index = null
+            zip.close()
+        }
     }
 }
