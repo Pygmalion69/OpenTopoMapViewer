@@ -58,6 +58,8 @@ class MapStartupLifecycleTest {
         fragment.onLocationChanged(Location("test").apply { latitude = lat; longitude = lon })
     }
     private fun resetStartup(fragment: MapFragment) {
+        call(fragment, "disableFollow")
+        map(fragment).controller.stopAnimation(false)
         (field(fragment, "locationManager").get(fragment) as? LocationManager)?.removeUpdates(fragment)
         (field(fragment, "locationOverlay").get(fragment) as? MyLocationNewOverlay)?.disableMyLocation()
         field(fragment, "locationManager").set(fragment, null)
@@ -115,12 +117,18 @@ class MapStartupLifecycleTest {
     }
 
     @Test fun recreationPreservesInteractionAndSavedViewport() {
+        prefs.edit().putFloat("latitude", -33f).putFloat("longitude", -70f)
+            .putFloat("zoom", 12f).putBoolean("pending_first_fix", true)
+            .putBoolean("follow", false).commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity {
                 val f = fragment(it)
-                resetStartup(f)
+                (field(f, "locationManager").get(f) as? LocationManager)?.removeUpdates(f)
+                (field(f, "locationOverlay").get(f) as? MyLocationNewOverlay)?.disableMyLocation()
                 f.onUserMapInteraction()
-                map(f).setExpectedCenter(org.osmdroid.util.GeoPoint(-33.0, -70.0))
+                assertFalse(pending(f))
+                assertEquals(-33.0, map(f).mapCenter.latitude, 0.0001)
+                assertEquals(-70.0, map(f).mapCenter.longitude, 0.0001)
             }
             scenario.recreate()
             scenario.onActivity {

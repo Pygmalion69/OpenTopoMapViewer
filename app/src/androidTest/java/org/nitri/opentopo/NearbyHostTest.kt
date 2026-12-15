@@ -68,11 +68,12 @@ class NearbyHostTest {
     }
 
     @Test
-    fun sharedContainerConsumesInsetsOnBothSidesAndResetsForFullscreen() {
+    fun sharedContainerKeepsViewportEdgeToEdgeAndProtectsToolbar() {
         withNearby { scenario ->
             scenario.onActivity { activity ->
                 val container = activity.findViewById<View>(R.id.main_container)
                 val status = activity.findViewById<View>(R.id.status_bar_background)
+                val toolbar = activity.findViewById<View>(R.id.toolbar)
                 for (navigation in listOf(Insets.of(48, 0, 0, 0), Insets.of(0, 0, 48, 0), Insets.of(0, 0, 0, 48))) {
                     val insets = WindowInsetsCompat.Builder()
                         .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
@@ -80,8 +81,10 @@ class NearbyHostTest {
                         .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(16, 0, 16, 0))
                         .build()
                     assertTrue(ViewCompat.dispatchApplyWindowInsets(container, insets).isConsumed)
-                    assertEquals(maxOf(navigation.left, 16), container.paddingLeft)
-                    assertEquals(maxOf(navigation.right, 16), container.paddingRight)
+                    assertEquals(0, container.paddingLeft)
+                    assertEquals(0, container.paddingRight)
+                    assertEquals(maxOf(navigation.left, 16), toolbar.paddingLeft)
+                    assertEquals(maxOf(navigation.right, 16), toolbar.paddingRight)
                     assertEquals(navigation.bottom, container.paddingBottom)
                     assertEquals(24, status.layoutParams.height)
                     container.measure(
@@ -105,6 +108,8 @@ class NearbyHostTest {
                 assertEquals(0, container.paddingLeft)
                 assertEquals(0, container.paddingRight)
                 assertEquals(0, container.paddingBottom)
+                assertEquals(0, toolbar.paddingLeft)
+                assertEquals(0, toolbar.paddingRight)
                 assertEquals(View.GONE, status.visibility)
                 ViewCompat.requestApplyInsets(container)
             }
