@@ -31,7 +31,10 @@ internal class LocalMapLayer(
     private val explicitNavigation: () -> Unit,
     private val preferences: LocalMapPreferences = LocalMapPreferences(map.context),
     private val repository: LocalPackageRepository =
-        LocalPackageRepository(File(map.context.noBackupFilesDir, "local-xyz"), {})
+        LocalPackageRepository(File(map.context.noBackupFilesDir, "local-xyz"), {}),
+    private val retentionMillis: Long = 30_000,
+    private val openArchive: suspend (String) -> LocalXyzArchive? = { repository.open(it) },
+    private val closeArchive: (LocalXyzArchive) -> Unit = { it.close() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
@@ -42,14 +45,69 @@ internal class LocalMapLayer(
     private var provider: MapTileProviderArray? = null
     private var dialog: AlertDialog? = null
     private var controlsJob: Job? = null
+    private var paused = false
+    private var destroyed = false
+    private var retentionJob: Job? = null
+    private var metadata: LocalPackage? = null
+    private var retentionDeadline = 0L
+    private val application = map.context.applicationContext
+    private val memoryCallbacks = object : android.content.ComponentCallbacks2 {
+        override fun onConfigurationChanged(config: android.content.res.Configuration) = Unit
+        override fun onLowMemory() { releaseForMemoryPressure() }
+        override fun onTrimMemory(level: Int) {
+            // UI_HIDDEN alone is visibility, not pressure; the 30-second lease still bounds it.
+            if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+                releaseForMemoryPressure()
+        }
+    }
+    private val selectionObserver = preferences.observeSelection {
+        scope.launch { if (!destroyed) refresh() }
+    }
+
+    init {
+        require(retentionMillis in 0..30_000)
+        application.registerComponentCallbacks(memoryCallbacks)
+    }
+
+    internal fun releaseForMemoryPressure() {
+        scope.launch {
+            if (!destroyed) retire(restoreMaximum = !paused)
+        }
+    }
+
+    fun resume() {
+        if (destroyed) return
+        // A delayed Main callback must not extend the lease while the app was suspended.
+        if (paused && archive != null && android.os.SystemClock.elapsedRealtime() >= retentionDeadline)
+            retire(restoreMaximum = false)
+        paused = false
+        retentionJob?.cancel(); retentionJob = null
+        refresh()
+    }
     var attribution: String? = null
         private set
 
     fun refresh() {
+        if (destroyed) return
         val id = preferences.id.takeIf { preferences.visible }
-        if (id == requestedId && overlay != null) {
+        if (paused) {
+            if (id == null || archive?.sourceId != id || archive?.isClosed == true)
+                retire(restoreMaximum = false)
+            return
+        }
+        if (id == requestedId && overlay != null && archive?.isClosed == false) {
             alpha()
             applyMaximum()
+            return
+        }
+        if (id != null && id == requestedId && job?.isActive == true) return
+        val retained = archive
+        if (id != null && retained?.sourceId == id && !retained.isClosed && metadata != null) {
+            requestedId = id
+            attach(retained, requireNotNull(metadata), generation)
             return
         }
         retire(restoreMaximum = id == null)
@@ -62,42 +120,13 @@ internal class LocalMapLayer(
             try {
                 val metadata = repository.lookup(id) ?: error("Package removed")
                 // Assign inside IO so cancellation during dispatcher handoff cannot leak a reader.
-                withContext(Dispatchers.IO) { opened = repository.open(id) }
+                withContext(Dispatchers.IO) { opened = openArchive(id) }
                 ensureActive()
-                if (revision != generation) return@launch
+                if (revision != generation || paused || destroyed) return@launch
                 val local = opened ?: error("Package unavailable")
-                val source = XYTileSource(id, local.minZoom, local.maxZoom, 256, ".png", emptyArray())
-                val localProvider = MapTileProviderArray(source, null, arrayOf(ArchiveModule(local, source))).apply {
-                    setUseDataConnection(false)
-                    tileRequestCompleteHandlers.add(map.tileRequestCompleteHandler)
-                }
-                provider = localProvider
-                archive = local
-                overlay = object : TilesOverlay(localProvider, map.context) {
-                    override fun draw(canvas: Canvas, projection: Projection) {
-                        val z = org.osmdroid.util.TileSystem.getInputTileZoomLevel(projection.zoomLevel)
-                        if (z in local.zoomLevels) super.draw(canvas, projection)
-                    }
-                }.apply {
-                    loadingBackgroundColor = Color.TRANSPARENT
-                    loadingLineColor = Color.TRANSPARENT
-                    setOptionsMenuEnabled(false)
-                }
-                map.overlays.add(0, overlay)
-                attribution = metadata.attribution
+                check(!local.isClosed) { "Package removed" }
+                attach(local, metadata, revision)
                 adopted = true
-                alpha()
-                applyMaximum()
-                changed()
-                if (preferences.navigation == id) {
-                    explicitNavigation()
-                    map.post {
-                        if (revision == generation && archive === local) {
-                            navigate(metadata, local)
-                            preferences.consumeNavigation()
-                        }
-                    }
-                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -108,7 +137,43 @@ internal class LocalMapLayer(
                     Toast.makeText(map.context, R.string.local_unavailable, Toast.LENGTH_LONG).show()
                 }
             } finally {
-                if (!adopted) opened?.close()
+                if (!adopted) opened?.let { if (!it.isClosed) closeArchive(it) }
+            }
+        }
+    }
+
+    private fun attach(local: LocalXyzArchive, metadata: LocalPackage, revision: Int) {
+        val id = local.sourceId
+        val source = XYTileSource(id, local.minZoom, local.maxZoom, 256, ".png", emptyArray())
+        val localProvider = MapTileProviderArray(source, null, arrayOf(ArchiveModule(local, source))).apply {
+            setUseDataConnection(false)
+            tileRequestCompleteHandlers.add(map.tileRequestCompleteHandler)
+        }
+        provider = localProvider
+        archive = local
+        this.metadata = metadata
+        overlay = object : TilesOverlay(localProvider, map.context) {
+            override fun draw(canvas: Canvas, projection: Projection) {
+                val z = org.osmdroid.util.TileSystem.getInputTileZoomLevel(projection.zoomLevel)
+                if (z in local.zoomLevels) super.draw(canvas, projection)
+            }
+        }.apply {
+            loadingBackgroundColor = Color.TRANSPARENT
+            loadingLineColor = Color.TRANSPARENT
+            setOptionsMenuEnabled(false)
+        }
+        map.overlays.add(0, overlay)
+        attribution = metadata.attribution
+        alpha()
+        applyMaximum()
+        changed()
+        if (preferences.navigation == id) {
+            explicitNavigation()
+            map.post {
+                if (revision == generation && archive === local) {
+                    navigate(metadata, local)
+                    preferences.consumeNavigation()
+                }
             }
         }
     }
@@ -198,32 +263,71 @@ internal class LocalMapLayer(
         }
     }
 
-    /** Cancel first; stale IO results are closed by their own finally block. */
-    private fun retire(restoreMaximum: Boolean = true) {
-        generation++
-        job?.cancel()
-        job = null
-        requestedId = null
+    private fun detachProvider() {
         overlay?.let { map.overlays.remove(it) }
         overlay = null
         provider?.tileRequestCompleteHandlers?.clear()
         provider?.detach()
         provider?.clearTileCache()
         provider = null
-        archive?.close()
-        archive = null
         attribution = null
+    }
+
+    /** Cancel first; stale IO results are closed by their own finally block. */
+    private fun retire(restoreMaximum: Boolean = true) {
+        generation++
+        retentionDeadline = 0
+        retentionJob?.cancel(); retentionJob = null
+        job?.cancel(); job = null
+        requestedId = null
+        detachProvider()
+        archive?.let { if (!it.isClosed) closeArchive(it) }
+        archive = null
+        metadata = null
         if (restoreMaximum) applyMaximum()
         changed()
     }
 
-    fun pause() { controlsJob?.cancel(); dialog?.dismiss(); dialog = null; retire(restoreMaximum = false) }
-    fun destroy() { pause(); scope.cancel() }
+    fun pause() {
+        if (destroyed) return
+        controlsJob?.cancel(); dialog?.dismiss(); dialog = null
+        if (paused) { refresh(); return } // Repeated pause does not extend the lease.
+        paused = true
+        generation++
+        job?.cancel(); job = null
+        detachProvider()
+        changed()
+        val local = archive
+        val id = preferences.id.takeIf { preferences.visible }
+        if (local == null || local.isClosed || local.sourceId != id) {
+            retire(restoreMaximum = false)
+            return
+        }
+        val revision = generation
+        retentionDeadline = android.os.SystemClock.elapsedRealtime() + retentionMillis
+        retentionJob = scope.launch {
+            delay(retentionMillis)
+            if (paused && revision == generation && archive === local)
+                retire(restoreMaximum = false)
+        }
+    }
+
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        paused = true
+        controlsJob?.cancel(); dialog?.dismiss(); dialog = null
+        retire(restoreMaximum = false)
+        selectionObserver.close()
+        application.unregisterComponentCallbacks(memoryCallbacks)
+        scope.cancel()
+    }
 
     private class ArchiveModule(
         private val archive: LocalXyzArchive,
         private val source: ITileSource
     ) : MapTileModuleProviderBase(1, 40) {
+        private var attached = true
         override fun getName() = archive.sourceId
         override fun getThreadGroupName() = "local-xyz"
         override fun getUsesDataConnection() = false
@@ -231,10 +335,15 @@ internal class LocalMapLayer(
         override fun getMaximumZoomLevel() = archive.maxZoom
         override fun setTileSource(tileSource: ITileSource?) = Unit
         override fun getTileLoader(): TileLoader = object : TileLoader() {
-            override fun loadTile(index: Long) = archive.read(
-                MapTileIndex.getZoom(index), MapTileIndex.getX(index), MapTileIndex.getY(index)
-            )?.inputStream()?.use { source.getDrawable(it) }
+            override fun loadTile(index: Long) = synchronized(this@ArchiveModule) {
+                if (!attached) null else archive.read(
+                    MapTileIndex.getZoom(index), MapTileIndex.getX(index), MapTileIndex.getY(index)
+                )?.inputStream()?.use { source.getDrawable(it) }
+            }
         }
-        override fun detach() { super.detach(); archive.close() }
+        override fun detach() {
+            synchronized(this) { attached = false }
+            super.detach()
+        }
     }
 }

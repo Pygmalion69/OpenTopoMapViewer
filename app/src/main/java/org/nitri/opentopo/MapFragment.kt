@@ -864,7 +864,7 @@ class MapFragment : Fragment(), LocationListener, PopupMenu.OnMenuItemClickListe
         compassOverlay?.enableCompass()
         scaleBarOverlay?.enableScaleBar()
         mapView.invalidate()
-        localMapLayer?.refresh()
+        localMapLayer?.resume()
         restartLocationUpdates()
     }
 

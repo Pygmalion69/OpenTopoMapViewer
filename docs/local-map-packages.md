@@ -476,6 +476,129 @@ Lazy viewport iteration creates transient coordinate objects; ZipFile metadata
 and PNG decode/native allocations remain. These are remaining costs, not reasons
 to weaken validation. All changes remain uncommitted.
 
+## Step 2b — bounded pause/resume retention (2026-12-15)
+
+LocalMapLayer owns the reader separately from provider attachment. ArchiveModule
+detach now disables new reads and waits for its bounded in-flight tile read/decode
+before shutting down its queue; it never closes the reader. Pause removes the
+overlay/attribution, clears callbacks and provider bitmap caches, drops the
+provider, cancels asynchronous opens, and retains only one matching live archive
+and small metadata. An already-finishing module callback can temporarily retain
+its retired provider until completion; it cannot start another archive read.
+
+MapFragment.onResume calls LocalMapLayer.resume. A retained reader is reused
+only for the current visible UUID, while open, within the same controller/view
+and within the 30-second elapsed-time deadline. No repository lookup/index cache
+or persistent validation result is introduced. Every fresh open still executes
+the complete existing envelope/ZipFile/XYZ validation. View destruction always
+closes; rotation that destroys the view therefore still requires a fresh open.
+
+The coroutine timeout checks paused state, lifecycle generation and reader
+identity. Resume cancels it, and also checks the monotonic deadline itself so a
+delayed Main callback cannot extend retention. Repeated pause does not reset
+the deadline. Selection/visibility listeners release switched/hidden readers
+even while paused; they are unregistered at destroy. Repository removal already
+closes registered readers synchronously against reads; LocalXyzArchive exposes
+its volatile closed state so resume cannot adopt a removed reader. Closed
+readers release compact index arrays as before.
+
+Application ComponentCallbacks2 notifications for running moderate/low/critical,
+background pressure or onLowMemory release readers and cancel pending opens.
+UI_HIDDEN alone represents visibility rather than pressure and keeps only the
+short bounded lease. Callback registration uses application context and is
+removed at destruction; queued callbacks are ignored after destruction. Modern
+Android does not deliver all legacy pressure callbacks, so the timeout,
+deadline check and destruction cleanup remain necessary. An active pressure
+release does not immediately reopen the reader; a subsequent refresh/resume
+performs the normal open.
+
+Main-thread generation/cancellation guards remain in place. Small injected
+open/close functions and a retention duration capped at 30 seconds allow
+deterministic device regressions without altering production validation.
+Controller release skips readers already closed by the repository. Archive
+close remains idempotent and synchronized; provider detach is not an owner.
+
+Both JVM flavors passed 97 tests each; FOSS/Play debug and instrumentation builds
+passed. The first selected Android run reported 21 tests with zero failures
+(22.416 s), including seven new retention cases and the existing package,
+ZIP64, compact-index and layer cases; two optional supplied-package cases were
+skipped. A subsequent run passed all eight final retention cases (3.184 s).
+These cover rapid/repeated pause-resume, no duplicate opens, timeout and delayed
+Main callbacks, expired fresh opens, hidden/switched paused selections, removal
+while paused, legacy pressure callbacks, destruction/unregistration, pending
+non-cooperative opens after pause/destruction/switching, stale adoption rejection
+and exactly-once controller close. Tests use isolated stores/preferences and
+install-in-place; no uninstall or app-data clearing was used.
+
+### Pixel 3a retention measurements
+
+The matching Step 2a reduced corpus was regenerated and fully imported: 250,000
+actual PNG tiles, 255,342,378-byte STORED ZIP, eight block64/levels2 patterns.
+Full import took 658.972 s; generation took 6.201 s. The complete large test passed
+in 800.662 s, including random reads, lifecycle rendering, cancellation cleanup,
+preservation of the installed package and removal. Raw results are in
+[local-map-package-retention-performance.json](local-map-package-retention-performance.json).
+
+| Same live controller | Measured result |
+| --- | --- |
+| Initial open and first rendered tile | 18.533 s |
+| Within-period resume, provider attachment | 3.98 ms |
+| Within-period resume, first rendered tile | 301.8 ms |
+| Ten further pause/resume cycles, first rendered tile | 209.6–308.4 ms |
+| Opens before expiry, including all cycles | 1 |
+| Resume after actual 30-second retention expiry | 18.048 s |
+| Total opens after expired resume | 2 |
+| Closed readers after expiry and pressure release | 2, each exactly once |
+
+The expiry wait was 30.250 seconds, using the production 30-second duration.
+Every warm cycle retained the same open reader; after expiry the reader was closed
+and a distinct reader was fully validated. The normal provider was detached and
+its cache cleared on every pause, so first-tile rendering still includes provider
+startup, asynchronous tile reads/decoding and a fresh draw rather than only
+reattachment. All cycles verified no extra reader was opened.
+
+| Collected process memory | Java used | PSS |
+| --- | --- | --- |
+| Initial rendered map | 33.146 MiB | 269.10 MiB |
+| Paused, reader retained | 33.134 MiB | 269.11 MiB |
+| Resumed | 33.149 MiB | 268.98 MiB |
+| Expired, reader released | 5.075 MiB | 216.08 MiB |
+| Rendered after expired resume | 33.179 MiB | 374.95 MiB |
+| Paused and explicitly pressure-released | 5.079 MiB | 346.75 MiB |
+
+Reader release removes roughly 28 MiB of live Java in this process. Pausing alone
+keeps the compact and ZipFile indexes, so it does not materially reduce Java heap.
+Clearing provider caches drops their ownership; bitmap-pool/native allocator
+retention is outside that cache and these samples do not prove all bitmap memory
+was returned to the OS. PSS is noisy: the pre-view snapshot was 354.88 MiB despite
+only 6.61 MiB Java, and it fell during later phases. Do not equate PSS movement with
+reader retained size or add PSS/Java/native counters. Native reporting again became
+zero after import and is unreliable.
+
+Across cycles 1–10, collected resumed Java ranged from 33.151 to 33.174 MiB,
+an increase of approximately 23 KiB. The probe intentionally retains each cycle's
+JSON timing/runtime/memory snapshots; this small increase is consistent with that
+diagnostic accumulation. Reader count stayed one throughout, with no accumulated
+archive indexes. This is a ten-cycle bounded regression, not a long-running heap
+leak proof. Paused Java ranged from 33.136 to 33.160 MiB.
+
+The MapView used real local tile requests and 1000 × 1000 offscreen bitmap draws,
+network disabled, with isolated store/preferences. It was not a displayed Activity
+or a manual Home/Settings flow, and configuration recreation intentionally closes
+the reader. Collected samples force GC and perturb execution; these are process
+snapshots, not heap-dump dominators or measured peak memory. No real system memory
+pressure was induced; callback paths were exercised by regression calls and the
+large test explicitly invoked the same release path. Pixel 3a's application heap
+limit was 256 MiB and no OOM occurred.
+
+Callback delivery can be delayed when Main or the process is suspended; the
+elapsed-time resume check prevents expired reuse. Legacy memory callbacks are not
+universally delivered on newer Android, so timeout/deadline/destruction cleanup
+do not depend on them. Pixel 7a and API 24 were unavailable. The original multi-GiB
+corpus did not fit the Pixel 3a's test storage, so this run uses the matching
+250,000-entry reduced corpus. No cache importer, UI, resource limit, persistent
+index or validation-cache changes were made. Step 2b remains uncommitted.
+
 ## UI and lifecycle
 
 The ViewModel owns one import job across rotation; busy state prevents resubmission.
@@ -593,9 +716,14 @@ separately installed package remains selectable.
 The controller opens through LocalPackageRepository.open on IO, with a generation
 guard and cancellation cleanup before attachment. Each attached ZIP has one
 local-only module and memory cache, no MapCache, downloader or base identity.
-Changing opacity redraws that same provider without reopening. Switching, hiding,
-pausing and destroying the view close the reader and release the provider. Resume
-opens a fresh reader. Pending dialogs are cancelled on pause.
+Changing opacity redraws that same provider without reopening. Switching, hiding
+and destroying the view close the reader and release the provider. Pause cancels
+pending opens, detaches the provider and clears bitmap caches, but retains at most
+one validated open reader for 30 seconds in the same live controller. Resume
+reuses it only for the same visible selection while it remains open and unexpired;
+otherwise the normal fully validated open runs. Pending dialogs are cancelled
+on pause. Removal closes registered readers, including paused readers. Memory
+pressure releases the reader; UI_HIDDEN alone leaves the short timeout in place.
 
 Raster order is base → local → hiking/cycling → GPX/routes/markers/location.
 PNG alpha is multiplied by the slider value. Absent tiles, absent zoom levels and

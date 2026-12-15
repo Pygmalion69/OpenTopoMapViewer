@@ -162,6 +162,9 @@ internal object LocalPackageProfileProbe {
         lateinit var pixels: android.graphics.Bitmap
         fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
         val before = memory(true)
+        val readers = java.util.concurrent.CopyOnWriteArrayList<LocalXyzArchive>()
+        val openCount = java.util.concurrent.atomic.AtomicInteger()
+        val closeCounts = java.util.IdentityHashMap<LocalXyzArchive, Int>()
         val start = SystemClock.elapsedRealtimeNanos()
         main {
             map = org.osmdroid.views.MapView(context)
@@ -171,11 +174,19 @@ internal object LocalPackageProfileProbe {
             map.controller.setCenter(org.osmdroid.util.GeoPoint(
                 Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(Math.PI * (1 - 2 * 100.5 / 1024)))),
                 100.5 / 1024 * 360 - 180))
-            layer = org.nitri.opentopo.overlay.LocalMapLayer(map, { 17.0 }, {}, {}, prefs, repo)
+            layer = org.nitri.opentopo.overlay.LocalMapLayer(map, { 17.0 }, {}, {}, prefs, repo,
+                openArchive = { packageId ->
+                    openCount.incrementAndGet()
+                    repo.open(packageId)?.also { readers.add(it) }
+                },
+                closeArchive = { local ->
+                    closeCounts[local] = (closeCounts[local] ?: 0) + 1
+                    local.close()
+                })
             prefs.select(id); layer.refresh()
             pixels = android.graphics.Bitmap.createBitmap(1000, 1000, android.graphics.Bitmap.Config.ARGB_8888)
         }
-        try {
+        suspend fun awaitRenderedTile() {
             kotlinx.coroutines.withTimeout(60000) {
                 while (true) {
                     var loaded = false
@@ -189,11 +200,57 @@ internal object LocalPackageProfileProbe {
                     kotlinx.coroutines.delay(20)
                 }
             }
+
+        }
+        try {
+            awaitRenderedTile()
             val result = JSONObject().put("before", before)
                 .put("openAndFirstRenderedTileMs", (SystemClock.elapsedRealtimeNanos() - start) / 1e6)
                 .put("renderedCollected", memory(true))
                 .put("offscreenMapView", true)
             main { check(!pixels.isRecycled); map.draw(android.graphics.Canvas(pixels)) }
+            val original = readers.single()
+            main { layer.pause(); check(!original.isClosed) }
+            result.put("pausedCollected", memory(true))
+            var resumeAt = SystemClock.elapsedRealtimeNanos()
+            main { layer.resume() }
+            result.put("resumeAttachMs", (SystemClock.elapsedRealtimeNanos() - resumeAt) / 1e6)
+            awaitRenderedTile()
+            result.put("resumeFirstRenderedTileMs", (SystemClock.elapsedRealtimeNanos() - resumeAt) / 1e6)
+                .put("resumedCollected", memory(true))
+            check(readers.size == 1 && !original.isClosed)
+            val cycles = org.json.JSONArray()
+            repeat(10) { cycle ->
+                main { layer.pause() }
+                val pausedMemory = memory(true)
+                resumeAt = SystemClock.elapsedRealtimeNanos()
+                main { layer.resume() }
+                awaitRenderedTile()
+                val timing = (SystemClock.elapsedRealtimeNanos() - resumeAt) / 1e6
+                val resumedMemory = memory(true)
+                check(readers.size == 1 && !original.isClosed)
+                cycles.put(JSONObject().put("cycle", cycle + 1).put("resumeFirstTileMs", timing)
+                    .put("paused", pausedMemory).put("resumed", resumedMemory).put("readerCount", readers.size))
+            }
+            result.put("cycles", cycles).put("opensBeforeExpiry", openCount.get())
+            emit("retentionBeforeExpiry", result)
+            main { layer.pause() }
+            kotlinx.coroutines.delay(30_250)
+            check(original.isClosed)
+            result.put("expiredCollected", memory(true))
+            resumeAt = SystemClock.elapsedRealtimeNanos()
+            main { layer.resume() }
+            awaitRenderedTile()
+            result.put("expiredResumeFirstRenderedTileMs", (SystemClock.elapsedRealtimeNanos() - resumeAt) / 1e6)
+                .put("expiredResumeCollected", memory(true))
+            check(readers.size == 2 && readers.last() !== original && !readers.last().isClosed)
+            main { layer.pause(); layer.releaseForMemoryPressure() }
+            result.put("pressureReleasedCollected", memory(true))
+            check(readers.all { it.isClosed })
+            main { layer.destroy() }
+            result.put("totalOpens", openCount.get()).put("totalClosed", readers.count { it.isClosed })
+                .put("exactlyOnceControllerClose", closeCounts.size == 2 && closeCounts.values.all { it == 1 })
+            check(closeCounts.size == 2 && closeCounts.values.all { it == 1 })
             return result.also { emit("renderedMap", it) }
         } finally {
             main { layer.destroy(); map.onDetach(); pixels.recycle() }

@@ -18,7 +18,8 @@ internal class LocalXyzArchive(
     }
     private var index: XyzZipIndex? = try { XyzZipIndex.read(zip, limits.entries, checkActive) }
         catch (e: Exception) { zip.close(); throw e }
-    private var closed = false
+    @Volatile private var closed = false
+    val isClosed: Boolean get() = closed
     val zoomLevels = index!!.summary.zoomLevels.toSortedSet()
     val minZoom = zoomLevels.first()
     val maxZoom = zoomLevels.last()

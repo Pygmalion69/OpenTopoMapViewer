@@ -229,7 +229,7 @@ class LocalMapLayerDeviceTest {
             awaitId(a.id)
             main { layer.pause() }
             repository.remove(a.id)
-            main { layer.refresh() }
+            main { layer.resume() }
             withTimeout(5000) { while (preferences.id != null) delay(20) }
             main {
                 assertNull(reader(layer))
