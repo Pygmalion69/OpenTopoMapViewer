@@ -14,6 +14,7 @@ An Android map viewer for topographic maps, tracks, places and lightweight route
 - Location details with coordinates and GPS/NMEA elevation; optional ORS elevation lookup
 - Optional map rotation using the compass or GPS bearing
 - Fullscreen-on-tap, keep-screen-on and maximum zoom settings
+- High-contrast scale bar with rounded distance values
 
 ### GPX and KML
 
@@ -64,7 +65,7 @@ Routing, elevation and place search use the [ORS Android Client](https://github.
 
 Ready-made packages for regions in **Europe** are available in the [offline map catalogue](https://opentopomap.nitri.org/offline/). If your region is missing, [request an offline map package](https://github.com/Pygmalion69/OpenTopoMapViewer/issues/new?template=offline_map_request.md).
 
-Use **Settings → Cache → Import offline tiles** to import an OpenTopoMap tile ZIP through Android's file picker. There is no need to copy files into Android's protected app directories or extract the ZIP on the device.
+Use **Settings → Cache → Import offline tiles** to import an OpenTopoMap tile ZIP through Android's file picker. Follow the import instructions for the package type shown in the catalogue; OpenTopoMap cache packages are intended for this workflow, not the independent local map import. There is no need to copy files into Android's protected app directories or extract the ZIP on the device.
 
 ### Prepare the ZIP
 
@@ -133,7 +134,7 @@ For example, `15/17846/12351.png` or `Caperrino/15/17846/12351.png`. The optiona
 
 XYZ Y coordinates start at the north and increase southward. **TMS/inverted-Y tiles are not converted automatically.** Only tiles and zoom levels included in the ZIP can be displayed. An optional UTF-8 `attribution.txt` at the ZIP root, outside the map directory, supplies the map credit displayed by the app.
 
-Current limits include **512 MiB per ZIP**, **50,000 entries** including directories, and **2 MiB per PNG tile**. ZIP64, encrypted and split archives are unsupported. These limits are independent of the configured background-cache size. See [local map package documentation](docs/local-map-packages.md#input-contract-and-limits) for the full format and limits.
+Current limits include **4 GiB per ZIP**, **250,000 entries** including directories, **8 GiB of total uncompressed data**, and **2 MiB per PNG tile**. ZIP64 archives are supported within these limits. Encrypted and split archives remain unsupported. These limits are independent of the configured background-cache size. See [local map package documentation](docs/local-map-packages.md#input-contract-and-limits) for the full format and limits.
 
 ### Creating a package in QGIS
 
