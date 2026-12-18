@@ -524,8 +524,11 @@ class MapFragment : Fragment(), LocationListener, PopupMenu.OnMenuItemClickListe
         firstFixZoom = viewport.clampedZoom(mapView.minZoomLevel, mapView.maxZoomLevel)
         mapView.controller.setZoom(firstFixZoom)
         initialViewport = viewport.copy(zoom = firstFixZoom)
-        // MapController.setCenter queues until first layout; seed the projection now.
-        mapView.setExpectedCenter(GeoPoint(viewport.latitude, viewport.longitude))
+        // Queue the center after zoom so first-layout controller operations preserve it.
+        // Also seed the projection for callers reading the viewport before layout.
+        val center = GeoPoint(viewport.latitude, viewport.longitude)
+        mapView.controller.setCenter(center)
+        mapView.setExpectedCenter(center)
         awaitingFirstFix = savedInstanceState?.getBoolean(STATE_PENDING_FIX)
             ?: if (restored != null) awaitingFirstFix
             else if (persisted != null) sharedPreferences.getBoolean(STATE_PENDING_FIX, false)
