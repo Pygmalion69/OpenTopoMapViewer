@@ -1,0 +1,10 @@
+<resources>
+    <style name="SettingsTheme" parent="AppTheme">
+        <item name="colorAccent">#80CBC4</item>
+        <item name="alertDialogTheme">@style/SettingsAlertDialogTheme</item>
+        <item name="android:listDivider">@drawable/settings_divider</item>
+    </style>
+    <style name="SettingsAlertDialogTheme" parent="Theme.AppCompat.DayNight.Dialog.Alert">
+        <item name="colorAccent">#80CBC4</item>
+    </style>
+</resources>

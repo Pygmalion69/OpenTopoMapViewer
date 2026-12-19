@@ -28,6 +28,7 @@
             android:label="@string/markers" />
         <activity
             android:name=".SettingsActivity"
+            android:theme="@style/SettingsTheme"
             android:parentActivityName=".MainActivity"
             android:exported="false"
             android:label="@string/settings" />
