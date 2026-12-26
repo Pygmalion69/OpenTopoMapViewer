@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<journey name="Marker lifecycle">
+    <description>
+        Start on the map in the English fossDebug app. Preconditions: Long press to add marker
+        and Show marker labels are enabled, the zoom is at least the configured Show marker
+        labels from zoom level, follow mode is disabled, and neither Journey Alpha nor Journey
+        Beta already exists. Use an unobstructed area near the centre, away from existing
+        markers. Only edit or delete the marker created by this journey.
+    </description>
+    <actions xml:space="preserve">
+        <action>Long-press an unobstructed map location near the centre, away from existing markers.</action>
+        <action>Verify that a new marker with a default "Marker" name appears at the pressed location.</action>
+        <action>Tap the newly created marker at the pressed location.</action>
+        <action>Tap the pencil edit button in that marker's info window.</action>
+        <action>Verify that the "Edit Marker" dialog is visible.</action>
+        <action>Replace the text in the "Name" field with "Journey Alpha".</action>
+        <action>Tap "Color".</action>
+        <action>Tap the green colour swatch with accessibility description "#FF4CAF50" in "Select a color".</action>
+        <action>Tap "OK" to save the marker.</action>
+        <action>Verify visually that the created marker is green and its visible label "Journey Alpha" has matching green text.</action>
+        <action>Tap the green marker or its "Journey Alpha" label.</action>
+        <action>Tap the pencil edit button in the "Journey Alpha" info window.</action>
+        <action>Verify that the "Name" field contains "Journey Alpha".</action>
+        <action>Replace the text in the "Name" field with "Journey Beta".</action>
+        <action>Tap "Color".</action>
+        <action>Tap the red colour swatch with accessibility description "#FFF44336" in "Select a color".</action>
+        <action>Tap "OK" to save the marker.</action>
+        <action>Verify visually that the same marker is red and its visible label "Journey Beta" has matching red text.</action>
+        <action>Verify that the "Journey Alpha" label is no longer visible on the map.</action>
+        <action>Tap the red marker or its "Journey Beta" label.</action>
+        <action>Tap the pencil edit button in the "Journey Beta" info window.</action>
+        <action>Verify that the "Name" field contains "Journey Beta".</action>
+        <action>Tap "Delete" in the editor.</action>
+        <action>Verify that the "Confirm Delete" dialog asks "Are you sure you want to delete this item?".</action>
+        <action>Tap "Cancel" in the confirmation dialog.</action>
+        <action>Verify visually that the red marker and its "Journey Beta" label remain visible on the map.</action>
+        <action>Tap the red marker or its "Journey Beta" label.</action>
+        <action>Tap the pencil edit button in the "Journey Beta" info window.</action>
+        <action>Verify that the "Name" field contains "Journey Beta".</action>
+        <action>Tap "Delete" in the editor.</action>
+        <action>Verify that the "Confirm Delete" dialog asks "Are you sure you want to delete this item?".</action>
+        <action>Tap "Delete" in the confirmation dialog.</action>
+        <action>Verify visually that the red test marker at the created location and its "Journey Beta" label have disappeared.</action>
+    </actions>
+</journey>
